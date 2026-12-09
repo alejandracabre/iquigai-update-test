@@ -4,7 +4,7 @@ import { tileMatchScore } from "./tile-score";
 
 test("a card score shows when the posting has none", () => {
   const score = tileMatchScore({
-    jobPostUrl: "https://app.careerpuck.com/ledgebrook/product-manager",
+    jobPostUrl: "https://app.careerpuck.com/examplecorp/product-manager",
     matchRate: 12,
     matchReasons: ["Scope matches"],
     postings: [],

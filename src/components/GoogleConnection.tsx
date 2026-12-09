@@ -9,6 +9,11 @@ import { ConnectionTest, connectionButtonClass } from "@/components/ConnectionTe
 import { formatUsd, type AiQuote } from "@/lib/ai-prices";
 import { connectionRow, type StoredAttempts, type Tone } from "@/lib/connection-status";
 
+import { removeGoogleClient, testGoogleClient } from "@/app/actions/google";
+import { GoogleSetup } from "@/components/GoogleSetup";
+import { GOOGLE_RECONNECT_ERROR } from "@/lib/google-client-rules";
+import { errorText } from "@/lib/error-text";
+
 export type Permission = { label: string; granted: boolean; group: "mail" | "calendar" };
 
 const NOTICES: Record<string, string> = {
@@ -38,7 +43,11 @@ export function GoogleConnection({
   googleAttempts,
   mail,
   calendar,
+  redirectUri,
+  clientSource,
 }: {
+  redirectUri: string;
+  clientSource: "env" | "settings" | null;
   configured: boolean;
   connected: boolean;
   email: string | null;
@@ -78,8 +87,31 @@ export function GoogleConnection({
     attempts: withLive(calendar.attempts, live.calendar),
   });
   const message = notice === "calendar" ? calendarStatus.error : noticeText(notice, items, cost);
+  const reconnect = (live.google?.error ?? googleAttempts.checkError) === GOOGLE_RECONNECT_ERROR;
   function report(kind: "google" | "mail" | "calendar", result: { ok: boolean; detail: string }) {
     setLive((current) => ({ ...current, [kind]: { at: Date.now(), error: result.ok ? null : result.detail } }));
+  }
+  if (!configured) {
+    return (
+      <div>
+        {message && notice !== "config" ? <p className="border-b border-line px-3 py-2 text-[13px] text-ink-muted">{message}</p> : null}
+        <div className="border-b border-line">
+          <div className="flex items-center gap-2 px-3 pt-2">
+            <span className="size-2 shrink-0 rounded-full bg-line" aria-hidden="true" />
+            <span className="text-sm font-medium">Google</span>
+            <span className="text-[13px] text-ink-muted">Optional</span>
+          </div>
+          <GoogleSetup redirectUri={redirectUri} />
+        </div>
+        {["Mail", "Calendar"].map((name) => (
+          <div key={name} className="flex items-center gap-2 border-b border-line px-3 last:border-b-0" style={{ height: 40 }}>
+            <span className="size-2 shrink-0 rounded-full bg-line" aria-hidden="true" />
+            <span className="text-sm font-medium">{name}</span>
+            <span className="text-[13px] text-ink-muted">Needs Google</span>
+          </div>
+        ))}
+      </div>
+    );
   }
   return (
     <div>
@@ -93,6 +125,11 @@ export function GoogleConnection({
         actions={
           <>
             <ConnectionTest kind="google" onResult={(result) => report("google", result)} />
+            {connected && reconnect ? (
+              <Link href="/api/google/start" className={`${connectionButtonClass} font-semibold`} style={{ height: 28 }}>
+                Reconnect Google
+              </Link>
+            ) : null}
             {connected ? (
               <form action="/crm/api/google/disconnect" method="post">
                 <button type="submit" className={connectionButtonClass} style={{ height: 28 }}>
@@ -107,6 +144,7 @@ export function GoogleConnection({
           </>
         }
       />
+      {clientSource === "settings" ? <SavedClient onResult={(result) => report("google", result)} /> : null}
       <ConnectionRow
         name="Mail"
         summary={activitySummary(mailStatus, mail.at, mail.checked, mail.read, mail.created, "suggestion")}
@@ -258,7 +296,7 @@ function MailSync({ onProblem }: { onProblem: (detail: string) => void }) {
       }
       await sync(false);
     } catch (caught) {
-      const detail = caught instanceof Error ? caught.message : "Could not start mail sync";
+      const detail = errorText(caught, "Could not start mail sync");
       setError(detail);
       onProblem(detail);
       setBusy(false);
@@ -281,7 +319,7 @@ function MailSync({ onProblem }: { onProblem: (detail: string) => void }) {
       setSummary(`Done: ${items} ${items === 1 ? "email" : "emails"}, ${formatUsd(body.cost ?? 0)}`);
       setWait("done");
     } catch (caught) {
-      const detail = caught instanceof Error ? caught.message : "Mail sync did not finish. Try again.";
+      const detail = errorText(caught, "Mail sync did not finish. Try again.");
       setError(detail);
       onProblem(detail);
       setWait("error");
@@ -319,5 +357,33 @@ function MailSync({ onProblem }: { onProblem: (detail: string) => void }) {
         </div>
       ) : null}
     </>
+  );
+}
+
+function SavedClient({ onResult }: { onResult: (result: { ok: boolean; detail: string }) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; detail: string } | null>(null);
+  async function test() {
+    setBusy(true);
+    const next = await testGoogleClient();
+    setResult(next);
+    if (!next.ok) onResult(next);
+    setBusy(false);
+  }
+  return (
+    <div className="border-b border-line px-3 py-2 pl-8 text-[13px] text-ink-muted">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">Google Cloud client saved in Settings.</span>
+        <button type="button" className={connectionButtonClass} style={{ height: 28 }} disabled={busy} onClick={() => void test()}>
+          {busy ? "..." : "Test connection"}
+        </button>
+        <form action={removeGoogleClient}>
+          <button type="submit" className={connectionButtonClass} style={{ height: 28 }}>
+            Remove
+          </button>
+        </form>
+      </div>
+      {result ? <p className={result.ok ? "pt-1 text-ink" : "pt-1 text-[#b33a3a]"}>{result.detail}</p> : null}
+    </div>
   );
 }

@@ -1,8 +1,8 @@
 # MCP
 
-Remote MCP: `{CRM_PUBLIC_URL}/api/mcp` (streamable HTTP, one JSON response per call).
+Remote MCP: `{public address}/api/mcp` (streamable HTTP, one JSON response per call). Settings > AI connections shows the full link with a copy button.
 
-The URL in this file is an example. Replace `https://your-domain.com/crm` with your own `CRM_PUBLIC_URL`.
+The public address is `CRM_PUBLIC_URL` when it is set. On Vercel it is empty by default, and the app uses `https://` plus your Vercel production domain plus `/crm`. The URL in this file is an example. Replace `https://your-domain.com/crm` with your own address.
 
 A new connection is Read only. The token lasts 90 days. Allow writes per connection in Settings > AI connections. Undo never asks. The instructions resource begins with `tools_version`. claude.ai keeps the tool list from the moment you connect, so disconnect and connect again when that number changes, then read the instructions resource to confirm the new list.
 
@@ -42,9 +42,14 @@ Works on every Claude plan. Free allows one custom connector.
 4. The connection starts as Read only. Allow writes in Settings > AI connections, then set the per-tool switches.
 5. Reconnect after `tools_version` changes so the new tool list loads.
 
-## ChatGPT
+## Connect from ChatGPT
 
-Custom MCP servers work on ChatGPT web only. Business and Enterprise/Edu can use every tool, including writes. Pro is read only.
+Custom MCP servers need Developer mode on the web. Plans vary, check yours.
+
+1. In ChatGPT on the web, turn on Developer mode, then add a custom MCP server (connector).
+2. URL: `https://your-domain.com/crm/api/mcp`. Authentication: OAuth. Sign in with the CRM password.
+3. Allow writes in the CRM, then set Allowed or Asks first.
+4. After a `tools_version` change, remove the connector and add it again.
 
 ## Connect from Cursor
 
@@ -66,21 +71,65 @@ Should work, not tested yet.
 
 ## Tools
 
-Read: `search_records`, `get_record`, `list_missing_fields`, `list_due`, `list_suggestions`, `get_metrics`, `get_lead_preferences`, `get_anti_cv`. `instructions` is a prompt and a resource, and it includes `tools_version`.
+`tools_version` is 14. The instructions resource starts with it.
 
-Write, only after Allow writes: `create_record`, `add_role`, `update_stage`, `update_journey`, `log_touch`, `set_next_step`, `give_lead_feedback`, `set_match_score`, `undo_last_change`, `create_gmail_draft`, `add_interview_round`, `accept_suggestion`, `add_contact`, `update_contact_status`, `enrich_record`, `save_draft`, `set_lead_score`.
+Read tools (always on):
 
-Once writes are on, `log_touch`, `set_next_step`, `give_lead_feedback`, `set_match_score`, `add_contact`, `update_contact_status`, `enrich_record`, `save_draft`, `set_lead_score`, and `undo_last_change` run immediately. `undo_last_change` never asks. `create_record`, `add_role`, `update_stage`, `update_journey`, `create_gmail_draft`, `add_interview_round`, and `accept_suggestion` ask first. The reply names the change and says to call again with `confirmed` set to true. Settings > AI connections shows Allowed or Asks first for each write tool except undo, which stays allowed.
+- `search_records`: find cards by company, name, or role.
+- `get_record`: one card with its journey, company fields, and lead score. `missing` lists the empty company fields.
+- `list_missing_fields`: cards in a pipeline and stage with empty company fields.
+- `list_due`: cards with a next step due or no touch in 14 days.
+- `list_suggestions`: pending inbox suggestions.
+- `get_metrics`: pipeline counts and the main rates.
+- `get_lead_preferences`: what makes a good lead for you, from Settings.
+- `get_anti_cv`: the Master CV from Settings, with must-haves and deal breakers.
+- `search_people`: find contacts by name, title, company, or email.
+- `get_person`: one contact with their company, linked cards, and touch history.
 
-`create_gmail_draft` saves a draft in Gmail and never sends it. `add_interview_round` creates the round and a calendar event with no guests. `add_contact` and `update_contact_status` use the contact list. Statuses are Invite sent, Accepted, Replied, and No answer. Every write is in the activity log, so undo can reverse it.
+`instructions` is a prompt and a resource.
 
-`get_record` includes description, employees, hq, funding, remote policy, and LinkedIn. `missing` names the empty company fields. `list_missing_fields` takes a pipeline and a stage and lists cards that still have empty company fields, with those field names.
+Write tools (only after Allow writes). These run right away:
 
-Ticking a step done with `update_journey` moves the card forward when that step belongs to a later stage. It does not move the card backward, and it leaves Discarded, Lost, Closed, and Offer alone. `update_stage` ticks the earlier steps up to the stage you chose. Undo puts the card and those steps back.
+- `log_touch`: log an email, call, message, or meeting on a card.
+- `set_next_step`: set the next step and its date.
+- `give_lead_feedback`: mark a Lead good, or disqualify it (it leaves the board).
+- `set_match_score`: save a match score and its reasons.
+- `add_contact`: add a contact to a card, or fill in a saved contact's missing name.
+- `update_contact_status`: set a contact's outreach status.
+- `enrich_record`: save company research to empty fields.
+- `save_draft`: save a draft on the card. It never sends.
+- `set_lead_score`: save a lead score with reasons, open questions, and answers.
+- `undo_last_change`: undo the last write. It never asks.
 
-`enrich_record` saves website, LinkedIn, employees, remote policy, HQ, funding, and what they do. Research only the fields named in `missing`. Do not look up a field that already has a value. It fills empty fields only, unless `overwrite` is true. `description` on the card is `what_they_do` on `enrich_record`. `save_draft` stores a first touch, follow-up, or cover letter on the card and does not send it. `set_lead_score` saves the score, the verdict, and the reasons.
+These ask first:
 
-These three run immediately, so the CRM can be used with no API key. In the app, each AI button then says "Do this in Claude, ChatGPT, or Cursor" and has a Copy prompt button.
+- `create_record`: create a card, or match an existing one.
+- `add_role`: add a role and its job post to a card.
+- `update_stage`: move a card to another stage.
+- `update_journey`: tick journey steps, set the current step, or close at Decide.
+- `create_gmail_draft`: save a reply draft in Gmail. It never sends.
+- `add_interview_round`: add an interview round and a calendar event with no guests.
+- `accept_suggestion`: accept one pending inbox suggestion.
+- `link_person_to_card`: link a saved contact to another card.
+- `update_contact`: change a contact's name, title, company, email, or relationship.
+
+When a tool asks first, the reply names the change and says to call again with `confirmed` set to true. Settings > AI connections shows Allowed or Asks first for each write tool and lets you change it, except undo, which stays allowed.
+
+## After an update
+
+When a new version changes `tools_version`, your chat app still has the old tool list. Remove the connector and add it again with the same URL, then read the instructions resource and check that it starts with the new number. In Claude Code, Cursor, or Codex, reload the server or start a new session.
+
+## Tool details
+
+`create_gmail_draft` saves a draft in Gmail and never sends it. `add_interview_round` creates the round and a calendar event with no guests. `add_contact` and `update_contact_status` use Contacts: a contact is shared across cards, linked to each one with a role, and belongs to a company. `link_person_to_card` links someone already in Contacts to another card. A contact with no company takes the card's company. When `add_contact` gets a LinkedIn URL that is already saved and that contact's name is empty, a URL or a handle, it saves the name you sent. It also fills an empty title. A real name is never replaced. `update_contact` changes a contact's name, title, company (`company_id`, or `company` with a name), email or relationship, and returns what changed. Undo puts the old values back. The tool names still say people and person so existing connections keep working. Statuses are Not contacted, Invite sent, Connected, Replied, and No answer. Every write is in the activity log, so undo can reverse it.
+
+Cards belong to a company. Cards at the same company share the company fields (website, description, employees, HQ, funding, investors, LinkedIn, hiring and research fields, aliases), so `enrich_record` on one card updates every card at that company. `get_record` keeps the flat fields and adds `companyInfo`: the company id, name, and the other cards at that company. `company` is still the company name. `get_record` includes description, employees, hq, funding, remote policy, and LinkedIn. `missing` names the empty company fields. `list_missing_fields` takes a pipeline and a stage and lists cards that still have empty company fields, with those field names.
+
+Ticking a step done with `update_journey` moves the card forward when that step belongs to a later stage. It does not move the card backward, and it leaves Discarded, Lost, Closed, and Offer alone. `update_stage` ticks the open steps of the earlier stages. It also ticks the first step of the new stage only where entering it means it happened: Send application for Applied, and Intro call for Fractional PM In progress. Undo puts the card and those steps back.
+
+`enrich_record` saves website, LinkedIn, employees, remote policy, HQ, funding, and what they do. Research only the fields named in `missing`. Do not look up a field that already has a value. It fills empty fields only, unless `overwrite` is true. `description` on the card is `what_they_do` on `enrich_record`. `save_draft` stores a draft on the card and does not send it. `kind` is one of: first touch, follow-up, cover letter, cv, proposal, linkedin message, thank you. Each save adds a new draft; older drafts stay in the Drafts section. cv and cover letter are for job cards, proposal for fractional cards. Mark anything you are unsure of as `[confirm: ...]` so it is easy to check. `set_lead_score` saves the score, the verdict, and the reasons. It also takes `open_questions` (what is still unknown) and `answers` (a list of `{ question, answer }`, saved as facts on the card). Without `open_questions` the saved ones stay. Each change is logged on the card as a touch and can be undone. To improve a score, ask 1 to 3 short questions one at a time, show the new score next to the old one, and call `set_lead_score` only after the owner says save. `get_record` returns `lead`: score, verdict, reasons, open questions, answers, when it was scored, by whom, and in which pipeline. Cards scored before tools_version 14 show `scoredBy` as `earlier`.
+
+Enrich, match, and lead score all work through these tools, so the CRM can be used with no API key. In the app, each AI button then says "Do this in Claude, ChatGPT, or Cursor" and has a Copy prompt button.
 
 No tool sends email or deletes a card. Results drop passwords, tokens, and database URLs.
 

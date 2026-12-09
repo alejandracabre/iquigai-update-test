@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { MoonIcon, SunIcon } from "@/components/HeaderIcons";
 
 const KEY = "ale-crm-theme";
 const listeners = new Set<() => void>();
@@ -36,8 +37,20 @@ function toggleTheme() {
 export function ThemeToggle() {
   const theme = useSyncExternalStore(subscribe, () => snapshot, () => "light");
   return (
-    <button type="button" className="text-sm text-ink-muted hover:text-accent" onClick={toggleTheme}>
-      {theme === "dark" ? "Light mode" : "Dark mode"}
+    <button
+      type="button"
+      className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-muted hover:bg-divider hover:text-ink"
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      onClick={toggleTheme}
+    >
+      {/* The html.dark class is set before first paint, so CSS picks the icon without waiting for hydration. */}
+      <span className="dark:hidden">
+        <MoonIcon />
+      </span>
+      <span className="hidden dark:inline">
+        <SunIcon />
+      </span>
     </button>
   );
 }

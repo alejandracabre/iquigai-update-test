@@ -152,6 +152,7 @@ async function main() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is not set");
   const db = new PrismaClient({ adapter: new PrismaNeon({ connectionString }) });
+  const { createCard, updateCard } = await import("../src/lib/company-store");
 
   try {
     for (const card of cards) {
@@ -186,10 +187,8 @@ async function main() {
         demo: true,
       };
 
-      const existing = await db.record.findFirst({ where: { demo: true, pipeline: card.pipeline, company: card.company } });
-      const record = existing
-        ? await db.record.update({ where: { id: existing.id }, data })
-        : await db.record.create({ data });
+      const existing = await db.record.findFirst({ where: { demo: true, pipeline: card.pipeline, org: { name: card.company } } });
+      const record = existing ? await updateCard(existing.id, data, db) : await createCard(data, db);
 
       await db.touch.deleteMany({ where: { recordId: record.id } });
       await db.interviewRound.deleteMany({ where: { recordId: record.id } });

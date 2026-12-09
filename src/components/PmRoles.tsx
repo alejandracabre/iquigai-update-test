@@ -13,6 +13,7 @@ import { formatDisplayDate } from "@/lib/dates";
 import { formatUsd } from "@/lib/ai-prices";
 import { linkedInJobsHref } from "@/lib/job-boards";
 import type { AiQuote } from "@/lib/ai-prices";
+import { errorText } from "@/lib/error-text";
 
 export type PmRolePatch = {
   openPmRoles: number | null;
@@ -131,11 +132,11 @@ export function PmRoles({
         try {
           await offerScores(result.pendingScoreIds ?? []);
         } catch (caught) {
-          setError(caught instanceof Error ? caught.message : "Couldn't score that role.");
+          setError(errorText(caught, "Couldn't score that role."));
         }
       } else setWait(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't check roles.");
+      setError(errorText(caught, "Couldn't check roles."));
       setWait("error");
     } finally {
       setPending(false);
@@ -160,10 +161,10 @@ export function PmRoles({
       try {
         await offerScores(result.pendingScoreIds ?? []);
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Couldn't score that role.");
+        setError(errorText(caught, "Couldn't score that role."));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't read that page.");
+      setError(errorText(caught, "Couldn't read that page."));
       setWait("error");
     } finally {
       setPending(false);
@@ -195,7 +196,7 @@ export function PmRoles({
       onRolesRef.current?.(rows);
       onScoredRef.current?.(rate);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't score that role.");
+      setError(errorText(caught, "Couldn't score that role."));
     }
   }
 
@@ -205,7 +206,7 @@ export function PmRoles({
       await setRolePicked(id, picked);
     } catch (caught) {
       setRoles((current) => current.map((role) => (role.id === id ? { ...role, picked: !picked } : role)));
-      setError(caught instanceof Error ? caught.message : "Couldn't update that role.");
+      setError(errorText(caught, "Couldn't update that role."));
     }
   }
 
@@ -216,7 +217,7 @@ export function PmRoles({
       const result = await createRoleCard(recordId, url);
       setNotice(result.created ? "Card created for this role." : "A card for this role is already here.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't create that card.");
+      setError(errorText(caught, "Couldn't create that card."));
     }
   }
 

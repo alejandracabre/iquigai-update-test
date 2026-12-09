@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { savePipelineSettings } from "@/app/actions/pipelines";
+import { errorText } from "@/lib/error-text";
 
 export function PipelineSettingsForm({
   jobName,
@@ -25,7 +26,7 @@ export function PipelineSettingsForm({
       await savePipelineSettings({ jobName: job, fractionalName: fractional, secondEnabled: second });
       setStatus("Saved.");
     } catch (caught) {
-      setStatus(caught instanceof Error ? caught.message : "Couldn't save the pipeline names.");
+      setStatus(errorText(caught, "Couldn't save the pipeline names."));
     } finally {
       setPending(false);
     }

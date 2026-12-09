@@ -14,6 +14,7 @@
   --accent-warm-dark: #8a3f20;
   --accent-warm-bg: #f2ddd0;
   --on-accent: #ffffff;
+  --good: #3f7a4a;
   --bg-dark: #2a2420;
   --on-dark: #f3ece1;
   --on-dark-muted: #cfc4b4;
@@ -38,6 +39,7 @@ html.dark {
   --divider: color-mix(in srgb, var(--on-dark) 20%, transparent);
   --text: var(--on-dark);
   --text-muted: var(--on-dark-muted);
+  --good: #8cc79a;
   --chart-grid: var(--border);
   --chart-axis: var(--text-muted);
 }
@@ -58,6 +60,7 @@ html.dark {
   --color-accent-warm-dark: var(--accent-warm-dark);
   --color-accent-warm-bg: var(--accent-warm-bg);
   --color-on-accent: var(--on-accent);
+  --color-good: var(--good);
   --color-background: var(--bg);
   --color-foreground: var(--text);
   --color-border: var(--border);

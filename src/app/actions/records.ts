@@ -22,11 +22,14 @@ import {
 } from "@/lib/constants";
 import { absorbUrlFields, looksLikeUrl } from "@/lib/card-links";
 import { bumpLastTouch, torontoNoon } from "@/lib/dates";
+import { cardView, createCard, dropEmptyCompanies, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
+import { personStatus, relationshipLabel } from "@/lib/people";
 import { directionFor, dueItems } from "@/lib/follow-ups";
 import { removeRecordEvents, syncInterviewRound } from "@/lib/google-calendar";
-import { syncStepsToStage } from "@/lib/journey-store";
+import { remapJourneyToPipeline, syncStepsToStage } from "@/lib/journey-store";
 import { isMoveTouch, moveStep, moveTouchSummary, otherPipeline } from "@/lib/pipeline-move";
+import { isLogTouch } from "@/lib/lead-score-panel";
 import { loadPipelineSettings } from "@/lib/pipeline-settings";
 import { redactSecret } from "@/lib/redact";
 import { plainActionError } from "@/lib/sync-error";
@@ -258,13 +261,32 @@ export async function loadRecordPanel(id: string) {
   }
 }
 
+// A cheap check for the open card window: changes when the card or its
+// company was written anywhere (another tab, the MCP, a sync).
+export async function loadCardStamp(id: string): Promise<string | null> {
+  if (!id) return null;
+  const found = await db.record.findUnique({ where: { id }, select: { updatedAt: true, org: { select: { updatedAt: true } } } });
+  if (!found) return null;
+  return `${found.updatedAt.toISOString()}|${found.org.updatedAt.toISOString()}`;
+}
+
 async function readRecordPanel(id: string) {
-  const [record, rules, dismissals] = await Promise.all([
+  const [found, rules, dismissals] = await Promise.all([
     db.record.findUnique({
       where: { id },
       include: {
+        org: true,
+        draftItems: { orderBy: { createdAt: "desc" }, select: { id: true, type: true, text: true, createdAt: true, gmailDraftId: true, personId: true } },
         touches: { orderBy: { date: "desc" }, select: { id: true, date: true, channel: true, summary: true, direction: true } },
-        contacts: { select: { id: true, firstName: true, lastName: true, position: true, role: true, linkedinUrl: true, sentAt: true } },
+        personLinks: {
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            role: true,
+            outreachAt: true,
+            person: { select: { id: true, firstName: true, lastName: true, title: true, linkedinUrl: true, email: true, relationship: true, status: true } },
+          },
+        },
         interviewRounds: {
           orderBy: { number: "asc" },
           select: { id: true, number: true, type: true, date: true, interviewer: true, status: true },
@@ -274,7 +296,13 @@ async function readRecordPanel(id: string) {
     db.followUpRule.findMany({ where: { active: true } }),
     db.followUpDismissal.findMany({ where: { recordId: id } }),
   ]);
-  if (!record) throw new Error("Record not found");
+  if (!found) throw new Error("Record not found");
+  const record = cardView(found);
+  const otherCards = await db.record.findMany({
+    where: { companyId: record.companyId, id: { not: record.id } },
+    select: { id: true, name: true, role: true, pipeline: true, stage: true, step: true },
+    orderBy: { updatedAt: "desc" },
+  });
   const follow = dueItems(
     [
       {
@@ -292,10 +320,10 @@ async function readRecordPanel(id: string) {
           id: touch.id,
           date: touch.date,
           direction: touch.direction === "in" ? ("in" as const) : ("out" as const),
-          log: isMoveTouch(touch.summary),
+          log: isLogTouch(touch.summary),
         })),
         rounds: record.interviewRounds.map((round) => ({ id: round.id, date: round.date, status: round.status })),
-        contacts: record.contacts.map((contact) => ({ id: contact.id, sentAt: contact.sentAt })),
+        contacts: record.personLinks.map((link) => ({ id: link.person.id, sentAt: link.outreachAt })),
       },
     ],
     rules,
@@ -308,11 +336,16 @@ async function readRecordPanel(id: string) {
       channel: touch.channel,
       summary: touch.summary,
     })),
-    contacts: record.contacts.map((contact) => ({
-      id: contact.id,
-      name: `${contact.firstName} ${contact.lastName}`.trim(),
-      position: contact.position || contact.role,
-      linkedinUrl: contact.linkedinUrl,
+    people: record.personLinks.map((link) => ({
+      linkId: link.id,
+      id: link.person.id,
+      name: `${link.person.firstName} ${link.person.lastName}`.trim(),
+      title: link.person.title,
+      role: link.role,
+      relationship: relationshipLabel(link.person.relationship),
+      status: personStatus(link.person.status) ?? "Not contacted",
+      linkedinUrl: link.person.linkedinUrl,
+      email: link.person.email,
     })),
     rounds: record.interviewRounds.map((round) => ({
       id: round.id,
@@ -325,6 +358,16 @@ async function readRecordPanel(id: string) {
     followUp: follow
       ? { recordId: follow.recordId, ruleId: follow.ruleId, basisKey: follow.basisKey, why: follow.why, due: follow.due.toISOString() }
       : null,
+    drafts: record.draftItems.map((draft) => ({
+      id: draft.id,
+      type: draft.type,
+      text: draft.text,
+      createdAt: draft.createdAt.toISOString(),
+      inGmail: Boolean(draft.gmailDraftId),
+      personId: draft.personId,
+    })),
+    company: { id: record.companyId, name: record.company, sharedBy: otherCards.length + 1 },
+    otherCards,
   };
 }
 
@@ -333,8 +376,7 @@ export async function createRecord(input: z.input<typeof createRecordSchema>, op
   const settings = await loadPipelineSettings();
   if (!settings.secondEnabled && data.pipeline === "fractional") throw new Error("The second pipeline is off.");
   const placed = absorbUrlFields({ name: data.name, company: data.company ?? null, website: null });
-  const record = await db.record.create({
-    data: {
+  const record = await createCard({
       pipeline: data.pipeline,
       stage: data.stage,
       closedReason: closedReasonFor(data.stage, data.closedReason),
@@ -354,7 +396,6 @@ export async function createRecord(input: z.input<typeof createRecordSchema>, op
       rateMonthly: data.rateMonthly,
       notes: data.notes,
       gmailThreadIds: JSON.stringify(data.gmailThreadIds ?? []),
-    },
   });
   const { enforceLeadRules } = await import("@/lib/lead-rules-store");
   await enforceLeadRules({
@@ -384,10 +425,11 @@ export async function createRecord(input: z.input<typeof createRecordSchema>, op
 
 export async function updateRecord(input: z.input<typeof updateRecordSchema>) {
   const data = parse(updateRecordSchema, input);
-  const existing = await db.record.findUnique({ where: { id: data.id } });
-  if (!existing) {
+  const found = await db.record.findUnique({ where: { id: data.id }, include: { org: true } });
+  if (!found) {
     throw new Error("Record not found");
   }
+  const existing = cardView(found);
 
   if (looksLikeUrl(data.name ?? existing.name) || looksLikeUrl(data.company === undefined ? existing.company : data.company)) {
     const placed = absorbUrlFields({
@@ -409,9 +451,7 @@ export async function updateRecord(input: z.input<typeof updateRecordSchema>) {
       ? closedReasonFor(stage, data.closedReason === undefined ? existing.closedReason : data.closedReason)
       : undefined;
 
-  const record = await db.record.update({
-    where: { id: data.id },
-    data: {
+  const record = await updateCard(data.id, {
       pipeline: data.pipeline,
       stage: data.stage,
       closedReason,
@@ -456,8 +496,9 @@ export async function updateRecord(input: z.input<typeof updateRecordSchema>) {
       step: data.step,
       aliases: data.aliases === undefined ? undefined : JSON.stringify(data.aliases),
       stageEnteredAt: data.stage !== undefined && data.stage !== existing.stage ? new Date() : undefined,
-    },
   });
+  if (data.pipeline !== undefined && data.pipeline !== existing.pipeline) await remapJourneyToPipeline(data.id);
+  else if (data.stage !== undefined && data.stage !== existing.stage) await syncStepsToStage(data.id, data.stage);
   revalidatePath("/");
   revalidatePath("/today");
   return record;
@@ -575,6 +616,8 @@ export async function movePipeline(input: z.input<typeof movePipelineSchema>) {
       },
     });
   });
+  // Keep done steps that exist in the new pipeline, then tick to the stage.
+  await remapJourneyToPipeline(existing.id);
   revalidatePath("/");
   revalidatePath("/today");
   revalidatePath("/performance");
@@ -613,6 +656,7 @@ export async function undoPipelineMove(input: z.input<typeof undoPipelineSchema>
       await tx.touch.delete({ where: { id: touch.id } });
     }
   });
+  await remapJourneyToPipeline(data.id);
   revalidatePath("/");
   revalidatePath("/today");
   revalidatePath("/performance");
@@ -622,6 +666,7 @@ export async function deleteRecord(input: z.input<typeof deleteRecordSchema>) {
   const data = parse(deleteRecordSchema, input);
   await removeRecordEvents(data.id).catch(() => undefined);
   const record = await db.record.delete({ where: { id: data.id } });
+  await dropEmptyCompanies([record.companyId]);
   revalidatePath("/");
   revalidatePath("/today");
   return record;
@@ -694,6 +739,7 @@ async function applyRoundEffects(
       lastTouchDate: lastTouchDate ?? undefined,
     },
   });
+  if (moved?.stage && moved.stage !== record.stage) await syncStepsToStage(record.id, moved.stage);
 }
 
 export async function addInterviewRound(input: z.input<typeof interviewRoundSchema>) {

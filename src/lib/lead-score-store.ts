@@ -1,6 +1,8 @@
 import { monthSpend, recordAiRun } from "@/lib/ai-spend";
 import { anthropicApiKey } from "@/lib/anthropic-key";
 import { spendBlock } from "@/lib/ai-prices";
+import type { Prisma } from "@/generated/prisma/client";
+import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import {
   decideLeadScore,
@@ -14,6 +16,15 @@ import {
 import { likeLines, ruleBreach, type LeadFacts } from "@/lib/lead-rules";
 import { leadExampleRows, loadLeadRules } from "@/lib/lead-rules-store";
 import { askLeadScore } from "@/lib/lead-score-ai";
+import {
+  leadTouchSummary,
+  readAnswers,
+  readList,
+  readSnapshot,
+  type LeadAnswer,
+  type LeadPanel,
+  type LeadSnapshot,
+} from "@/lib/lead-score-panel";
 
 type ScoreContext = {
   rules: Awaited<ReturnType<typeof loadLeadRules>>;
@@ -23,30 +34,28 @@ type ScoreContext = {
   badCount: number;
 };
 
+// Company facts (name, what they do, HQ, size, funding, remote policy) live
+// on the shared Company. Read them through org and cardView, never from old
+// Record columns. "satisfies" keeps unknown keys a type error.
 const leadSelect = {
   id: true,
   stage: true,
   pipeline: true,
   name: true,
-  company: true,
   role: true,
-  description: true,
   remote: true,
-  hq: true,
-  remotePolicy: true,
-  employees: true,
   comp: true,
-  fundingRound: true,
   jobText: true,
   disqualifiedAt: true,
-} as const;
+  org: true,
+} as const satisfies Prisma.RecordSelect;
 
 export async function scoreNewLead(id: string): Promise<void> {
-  const record = await db.record.findUnique({ where: { id }, select: leadSelect });
+  const record = await db.record.findUnique({ where: { id }, select: leadSelect }).then((found) => (found ? cardView(found) : null));
   if (!record || record.stage !== "Lead" || record.disqualifiedAt) return;
   const context = await scoringContext();
   const outcome = await computeScore(context, factsOf(record));
-  await db.record.update({ where: { id }, data: stored(outcome.result) });
+  await db.record.update({ where: { id }, data: { ...stored(outcome.result), ...scoredStamp("app", record.pipeline) } });
   if (outcome.result.usedModel) {
     const priced = pricedRun("New lead", outcome.cost);
     await recordAiRun({ kind: "lead-quality", items: 1, costUsd: priced.costUsd, note: priced.note });
@@ -91,7 +100,7 @@ export async function scoreNewSuggestion(id: string): Promise<void> {
 
 export async function previewLeadRescore() {
   const [leads, context, spend] = await Promise.all([
-    db.record.findMany({ where: { stage: "Lead", disqualifiedAt: null }, select: leadSelect }),
+    db.record.findMany({ where: { stage: "Lead", disqualifiedAt: null }, select: leadSelect }).then((rows) => rows.map(cardView)),
     scoringContext(),
     monthSpend(),
   ]);
@@ -124,7 +133,7 @@ export async function previewLeadRescore() {
 
 export async function rescoreExistingLeads(): Promise<{ scored: number; failed: number; modelCalls: number; cost: number | null }> {
   const [leads, context] = await Promise.all([
-    db.record.findMany({ where: { stage: "Lead", disqualifiedAt: null }, select: leadSelect }),
+    db.record.findMany({ where: { stage: "Lead", disqualifiedAt: null }, select: leadSelect }).then((rows) => rows.map(cardView)),
     scoringContext(),
   ]);
   let scored = 0;
@@ -135,7 +144,7 @@ export async function rescoreExistingLeads(): Promise<{ scored: number; failed: 
   for (const lead of leads) {
     try {
       const outcome = await computeScore(context, factsOf(lead));
-      await db.record.update({ where: { id: lead.id }, data: stored(outcome.result) });
+      await writeLeadScore(lead.id, { ...outcome.result, questions: [], by: "app" }, { onlyIfChanged: true });
       scored += 1;
       if (outcome.result.usedModel) {
         modelCalls += 1;
@@ -151,6 +160,199 @@ export async function rescoreExistingLeads(): Promise<{ scored: number; failed: 
     await recordAiRun({ kind: "lead-quality", items: modelCalls, costUsd: priced.costUsd, note: priced.note });
   }
   return { scored, failed, modelCalls, cost: costKnown ? cost : null };
+}
+
+// Scores one card now (the Score button in the panel) and saves it.
+export async function scoreLeadNow(id: string): Promise<LeadPanel> {
+  const record = await db.record.findUnique({ where: { id }, select: leadSelect }).then((found) => (found ? cardView(found) : null));
+  if (!record) throw new Error("That card was not found.");
+  const outcome = await computeScore(await scoringContext(), factsOf(record));
+  if (outcome.result.usedModel) {
+    const priced = pricedRun("Lead score", outcome.cost);
+    await recordAiRun({ kind: "lead-quality", items: 1, costUsd: priced.costUsd, note: priced.note });
+  }
+  await writeLeadScore(id, { ...outcome.result, questions: [], by: "app" });
+  return loadLeadPanel(id);
+}
+
+// The facts and preferences the Improve flow reads.
+export async function leadImproveInput(id: string) {
+  const [record, examples] = await Promise.all([
+    db.record
+      .findUnique({
+        where: { id },
+        select: { ...leadSelect, leadScore: true, leadVerdict: true, leadReasons: true, leadQuestions: true, leadAnswers: true },
+      })
+      .then((found) => (found ? cardView(found) : null)),
+    leadExampleRows(),
+  ]);
+  if (!record) throw new Error("That card was not found.");
+  const facts = factsOf(record).lead;
+  const card = [
+    `Company: ${facts.company}`,
+    facts.role ? `Role: ${facts.role}` : "",
+    facts.description ? `What they do: ${facts.description}` : "",
+    facts.hq ? `HQ: ${facts.hq}` : "",
+    record.remotePolicy ? `Remote policy: ${record.remotePolicy}` : "",
+    facts.remote ? `Remote: ${facts.remote}` : "",
+    facts.employees ? `Employees: ${facts.employees}` : "",
+    facts.fundingRound ? `Funding: ${[facts.fundingRound, record.fundingAmount].filter(Boolean).join(", ")}` : "",
+    record.investors ? `Investors: ${record.investors}` : "",
+    facts.comp ? `Comp: ${facts.comp}` : "",
+    record.jobText?.trim() ? `Job post: ${record.jobText.replace(/\s+/g, " ").trim().slice(0, 1500)}` : "",
+  ].filter(Boolean);
+  return {
+    card,
+    preferences: likeLines(examples),
+    current: { score: record.leadScore, verdict: record.leadVerdict, reasons: parseLeadReasons(record.leadReasons) },
+    openQuestions: readList(record.leadQuestions),
+    saved: readAnswers(record.leadAnswers),
+  };
+}
+
+export async function loadLeadPanel(id: string): Promise<LeadPanel> {
+  const record = await db.record.findUnique({ where: { id }, select: leadPanelSelect });
+  if (!record) throw new Error("That card was not found.");
+  return panelOf(record);
+}
+
+const leadPanelSelect = {
+  leadScore: true,
+  leadVerdict: true,
+  leadReasons: true,
+  leadConfidence: true,
+  leadScoredAt: true,
+  leadScoredBy: true,
+  leadScorePipeline: true,
+  leadQuestions: true,
+  leadAnswers: true,
+  leadPrevious: true,
+} as const;
+
+function panelOf(record: {
+  leadScore: number | null;
+  leadVerdict: string | null;
+  leadReasons: string;
+  leadConfidence: string | null;
+  leadScoredAt: Date | null;
+  leadScoredBy: string | null;
+  leadScorePipeline: string | null;
+  leadQuestions: string;
+  leadAnswers: string;
+  leadPrevious: string | null;
+}): LeadPanel {
+  return {
+    score: record.leadScore,
+    verdict: record.leadVerdict,
+    reasons: parseLeadReasons(record.leadReasons),
+    confidence: record.leadConfidence,
+    scoredAt: record.leadScoredAt?.toISOString() ?? null,
+    scoredBy: record.leadScoredBy,
+    scorePipeline: record.leadScorePipeline,
+    questions: readList(record.leadQuestions),
+    answers: readAnswers(record.leadAnswers),
+    canUndo: Boolean(readSnapshot(record.leadPrevious)),
+  };
+}
+
+// Saves a lead score change from the app or an AI tool. The old score is
+// kept for Undo, answers are added as facts, and a touch records the change.
+export async function writeLeadScore(
+  id: string,
+  next: {
+    score: number | null;
+    verdict: string | null;
+    reasons: string[];
+    confidence?: string | null;
+    questions: string[];
+    answers?: LeadAnswer[];
+    by: string;
+  },
+  options: { onlyIfChanged?: boolean } = {},
+): Promise<void> {
+  const record = await db.record.findUnique({ where: { id }, select: { ...leadPanelSelect, pipeline: true } });
+  if (!record) throw new Error("That card was not found.");
+  if (options.onlyIfChanged && record.leadScore === next.score && record.leadVerdict === next.verdict) return;
+  const previous: LeadSnapshot = {
+    score: record.leadScore,
+    verdict: record.leadVerdict,
+    reasons: parseLeadReasons(record.leadReasons),
+    confidence: record.leadConfidence,
+    scoredAt: record.leadScoredAt?.toISOString() ?? null,
+    scoredBy: record.leadScoredBy,
+    scorePipeline: record.leadScorePipeline,
+    questions: readList(record.leadQuestions),
+  };
+  const answers = mergeAnswers(readAnswers(record.leadAnswers), next.answers ?? []);
+  const now = new Date();
+  await db.$transaction([
+    db.record.update({
+      where: { id },
+      data: {
+        leadScore: next.score,
+        leadVerdict: next.verdict,
+        leadReasons: JSON.stringify(next.reasons),
+        leadConfidence: next.confidence ?? "stated",
+        leadQuestions: JSON.stringify(next.questions),
+        leadAnswers: JSON.stringify(answers),
+        // Not scored before and not scored now: keep the old snapshot, so Undo
+        // does not show for a change that gave no number.
+        leadPrevious: record.leadScore == null && next.score == null ? record.leadPrevious : JSON.stringify(previous),
+        ...scoredStamp(next.by, record.pipeline, now),
+      },
+    }),
+    db.touch.create({
+      data: { recordId: id, date: now, channel: "other", direction: "out", summary: leadTouchSummary(record.leadScore, next.score, byWords(next.by)) },
+    }),
+  ]);
+}
+
+// Undo in the panel: puts back the score before the last change.
+export async function undoLeadScore(id: string): Promise<LeadPanel> {
+  const record = await db.record.findUnique({ where: { id }, select: { ...leadPanelSelect, pipeline: true } });
+  if (!record) throw new Error("That card was not found.");
+  const previous = readSnapshot(record.leadPrevious);
+  if (!previous) throw new Error("There is no earlier score to go back to.");
+  await db.$transaction([
+    db.record.update({
+      where: { id },
+      data: {
+        leadScore: previous.score,
+        leadVerdict: previous.verdict,
+        leadReasons: JSON.stringify(previous.reasons),
+        leadConfidence: previous.confidence,
+        leadQuestions: JSON.stringify(previous.questions),
+        leadScoredAt: previous.scoredAt ? new Date(previous.scoredAt) : null,
+        leadScoredBy: previous.scoredBy,
+        leadScorePipeline: previous.scorePipeline,
+        leadPrevious: null,
+      },
+    }),
+    db.touch.create({
+      data: { recordId: id, date: new Date(), channel: "other", direction: "out", summary: leadTouchSummary(record.leadScore, previous.score, "undone") },
+    }),
+  ]);
+  return loadLeadPanel(id);
+}
+
+function mergeAnswers(saved: LeadAnswer[], added: LeadAnswer[]): LeadAnswer[] {
+  const out = [...saved];
+  for (const item of added) {
+    const index = out.findIndex((row) => row.question.toLowerCase() === item.question.toLowerCase());
+    if (index >= 0) out[index] = item;
+    else out.push(item);
+  }
+  return out;
+}
+
+function scoredStamp(by: string, pipeline: string, at = new Date()) {
+  return { leadScoredAt: at, leadScoredBy: by, leadScorePipeline: pipeline };
+}
+
+function byWords(by: string): string {
+  if (by === "you") return "set by you";
+  if (by === "app") return "scored by the app";
+  return `scored by ${by}`;
 }
 
 async function scoringContext(): Promise<ScoreContext> {

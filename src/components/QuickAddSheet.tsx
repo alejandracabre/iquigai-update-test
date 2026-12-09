@@ -5,6 +5,7 @@ import { createRecord } from "@/app/actions/records";
 import { StageChips } from "@/components/StageChips";
 import { usePipelineLabels, useSecondPipeline } from "@/components/PipelineProvider";
 import { CLOSED_REASONS, PIPELINES, stagesFor, type Pipeline } from "@/lib/constants";
+import { errorText } from "@/lib/error-text";
 
 export function QuickAddSheet({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => void }) {
   const labels = usePipelineLabels();
@@ -48,7 +49,7 @@ export function QuickAddSheet({ pipeline, onClose }: { pipeline: Pipeline; onClo
       });
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't add that company.");
+      setError(errorText(caught, "Couldn't add that company."));
       setPending(false);
     }
   }

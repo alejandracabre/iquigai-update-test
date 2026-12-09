@@ -5,6 +5,7 @@ import path from "node:path";
 import { revalidatePath } from "next/cache";
 import * as XLSX from "xlsx";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { cardView, createCard, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { torontoNoon } from "@/lib/dates";
 import { parseAliases } from "@/lib/aliases";
@@ -50,8 +51,7 @@ export async function commitLeadImport(rows: LeadPreview[]) {
     const first = roles[0];
     if (!first) continue;
     if (key.startsWith("new:")) {
-      const record = await db.record.create({
-        data: {
+      const record = await createCard({
           pipeline: "job",
           stage: "Lead",
           name: first.company,
@@ -67,31 +67,27 @@ export async function commitLeadImport(rows: LeadPreview[]) {
           openPmRoles: roles.length,
           openRoles: String(roles.length),
           openRolesUrl: first.website || roles[0]?.url || null,
-        },
       });
       created += 1;
       recordIds.push(record.id);
       postingIds.push(...(await writeRoles(record.id, first.company, roles)));
       continue;
     }
-    const existing = await db.record.findUnique({ where: { id: key }, select: { id: true, stage: true, jobPostUrl: true, notes: true, company: true, name: true } });
+    const existing = await db.record.findUnique({ where: { id: key }, select: { id: true, companyId: true, stage: true, jobPostUrl: true, notes: true, name: true, org: true } }).then((found) => (found ? cardView(found) : null));
     if (!existing) continue;
     postingIds.push(...(await writeRoles(existing.id, existing.company || existing.name, roles)));
     const count = await db.jobDescription.count({ where: { recordId: existing.id } });
-    await db.record.update({
-      where: { id: existing.id },
-      data: {
-        openPmRoles: count,
-        openRoles: String(count),
-        jobPostUrl: existing.jobPostUrl || roles.find((role) => role.picked)?.url || null,
-        notes: appendNotes(existing.notes, noteText(roles)),
-      },
+    await updateCard(existing.id, {
+      openPmRoles: count,
+      openRoles: String(count),
+      jobPostUrl: existing.jobPostUrl || roles.find((role) => role.picked)?.url || null,
+      notes: appendNotes(existing.notes, noteText(roles)),
     });
     added += roles.length;
     recordIds.push(existing.id);
     if (existing.stage === "Discarded" || existing.stage === "Lost") {
       await db.roleAlert.createMany({
-        data: roles.map((role) => ({ recordId: existing.id, title: role.title, url: role.url })),
+        data: roles.map((role) => ({ companyId: existing.companyId, title: role.title, url: role.url })),
         skipDuplicates: true,
       });
     }
@@ -137,15 +133,13 @@ async function existingLeads() {
   const records = await db.record.findMany({
     select: {
       id: true,
-      company: true,
       name: true,
-      website: true,
       stage: true,
       closedReason: true,
-      aliases: true,
       jobDescriptions: { select: { url: true } },
+      org: true,
     },
-  });
+  }).then((rows) => rows.map(cardView));
   return records.map((record) => ({
     id: record.id,
     company: record.company,

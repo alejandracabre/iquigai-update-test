@@ -15,6 +15,8 @@ export type BoardCard = {
   furthestStep: string | null;
   name: string;
   company: string | null;
+  companyId: string;
+  companyCardCount: number;
   role: string | null;
   remote: string | null;
   comp: string | null;
@@ -40,6 +42,8 @@ export type BoardCard = {
   matchReasons: string[];
   matchBadge: TileScore | null;
   matchOverride: boolean;
+  // A job description is saved (pasted or fetched).
+  hasJobText: boolean;
   companyFit: number | null;
   pitch: string | null;
   hq: string | null;
@@ -68,7 +72,6 @@ export type BoardCard = {
   leadVerdict: string | null;
   leadReasons: string[];
   leadConfidence: string | null;
-  drafts?: string;
 };
 
 export function stageDropId(stage: string): string {

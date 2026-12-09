@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { loadDisqualifiedLeads, restoreLead } from "@/app/actions/lead-quality";
 import { formatDisplayDate } from "@/lib/dates";
 import { disqualifiedReasonOptions, disqualifiedSourceLabel, filterDisqualified, type DisqualifiedRow } from "@/lib/disqualified-list";
+import { errorText } from "@/lib/error-text";
 
 export function DisqualifiedPanel({
   pipeline,
@@ -67,7 +68,7 @@ export function DisqualifiedPanel({
       setRows((current) => current.filter((row) => row.id !== id));
       onRestored(id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't restore that lead.");
+      setError(errorText(caught, "Couldn't restore that lead."));
     } finally {
       setPendingId(null);
     }

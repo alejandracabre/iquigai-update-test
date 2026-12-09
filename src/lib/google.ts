@@ -23,9 +23,6 @@ export async function googleConnected(): Promise<boolean> {
   return row !== null;
 }
 
-export function googleConfigured(): boolean {
-  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.APP_SECRET);
-}
 
 export function googleRedirectUri(input: { host: string | null; forwardedHost: string | null }): string | null {
   if (fromPublicSite(input.forwardedHost) || fromPublicSite(input.host)) {

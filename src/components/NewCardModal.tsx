@@ -10,6 +10,7 @@ import {
   type Pipeline,
 } from "@/lib/constants";
 import { torontoNoon, torontoTodayInput } from "@/lib/dates";
+import { errorText } from "@/lib/error-text";
 
 const TYPE_LABELS: Record<(typeof RECORD_TYPES)[number], string> = {
   in_house: "In house",
@@ -62,7 +63,7 @@ export function NewCardModal({ pipeline, onClose }: { pipeline: Pipeline; onClos
       });
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't create the card.");
+      setError(errorText(caught, "Couldn't create the card."));
       setPending(false);
     }
   }

@@ -225,9 +225,114 @@ export function forwardStage(pipeline: string, current: string, target: string):
   return target;
 }
 
-export function tickThroughIndex(template: TemplateStep[], stage: string): number {
+// The saved fields of one journey step, as moved between pipelines.
+export type StepRow = {
+  templateId: string | null;
+  name: string;
+  stage: string;
+  label: string;
+  furthest: string;
+  interview: boolean;
+  custom: boolean;
+  status: string;
+  doneAt: Date | null;
+  plannedAt: Date | null;
+  note: string | null;
+  interviewer: string | null;
+  questions: string | null;
+  prep: string | null;
+  roundId: string | null;
+  position: number;
+};
+
+// A pipeline move: the new pipeline's steps, keeping the progress of steps
+// with the same name (done, skipped, dates and notes). Custom steps stay.
+// Nothing that was done is reset.
+export function remapSteps(rows: StepRow[], template: TemplateStep[]): StepRow[] {
+  const byName = new Map<string, StepRow>();
+  for (const row of rows) {
+    if (row.custom) continue;
+    const key = stepKey(row.name);
+    const known = byName.get(key);
+    if (!known || (known.status === "open" && row.status !== "open")) byName.set(key, row);
+  }
+  const mapped: StepRow[] = template.map((step) => {
+    const old = byName.get(stepKey(step.name));
+    return {
+      templateId: step.id,
+      name: step.name,
+      stage: step.stage,
+      label: step.label,
+      furthest: step.furthest,
+      interview: step.interview,
+      custom: false,
+      status: old?.status ?? "open",
+      doneAt: old?.doneAt ?? null,
+      plannedAt: old?.plannedAt ?? null,
+      note: old?.note ?? null,
+      interviewer: old?.interviewer ?? null,
+      questions: old?.questions ?? null,
+      prep: old?.prep ?? null,
+      roundId: old?.roundId ?? null,
+      position: step.position,
+    };
+  });
+  for (const custom of rows.filter((row) => row.custom).sort((a, b) => a.position - b.position)) {
+    mapped.splice(Math.min(Math.max(custom.position, 0), mapped.length), 0, { ...custom });
+  }
+  return mapped.map((row, position) => ({ ...row, position }));
+}
+
+// Stages whose first step happened just by entering the stage: a job card in
+// Applied has sent the application, a fractional card in In progress has had
+// the intro call. In any other stage the first step is still to do (an Offer
+// card has not negotiated yet).
+const ENTRY_STEP_DONE: Record<Pipeline, readonly string[]> = {
+  job: ["Applied"],
+  fractional: ["In progress"],
+};
+
+export function entryStepDone(pipeline: string, stage: string): boolean {
+  return ENTRY_STEP_DONE[pipeline === "fractional" ? "fractional" : "job"].includes(stage);
+}
+
+// Steps a stage move ticks: every open, non-custom step of the earlier
+// stages, plus the first step of the new stage when entering it means it
+// happened. Custom steps are never ticked.
+export function stepsToTick<T extends { name: string; status: string; custom: boolean }>(
+  template: TemplateStep[],
+  pipeline: string,
+  stage: string,
+  rows: T[],
+): T[] {
+  const cutoff = tickThroughIndex(template, pipeline, stage);
+  if (cutoff < 0) return [];
+  const through = new Set(template.slice(0, cutoff + 1).map((step) => stepKey(step.name)));
+  return rows.filter((row) => !row.custom && row.status === "open" && through.has(stepKey(row.name)));
+}
+
+// The last template step a stage move ticks, or -1 for none.
+export function tickThroughIndex(template: TemplateStep[], pipeline: string, stage: string): number {
   if (stage === "Lead" || stage === "Discarded" || stage === "Lost") return -1;
-  return template.findIndex((step) => step.stage === stage);
+  const first = template.findIndex((step) => step.stage === stage);
+  if (first < 0) return -1;
+  return entryStepDone(pipeline, stage) ? first : first - 1;
+}
+
+// Saved steps that still belong to the other pipeline: a pipeline move made
+// before the steps were rebuilt on a move. A step counts when its stage is not
+// a stage of this pipeline's template, or it was made from the other
+// pipeline's template.
+export function isForeignJourney(
+  pipeline: string,
+  rows: { stage: string; custom: boolean; templateId: string | null }[],
+  templates: Record<Pipeline, TemplateStep[]>,
+): boolean {
+  const own = pipeline === "fractional" ? "fractional" : "job";
+  const other = own === "job" ? "fractional" : "job";
+  const stages = new Set(templates[own].map((step) => step.stage));
+  const otherIds = new Set(templates[other].map((step) => step.id).filter((id): id is string => Boolean(id)));
+  return rows.some((row) => !row.custom && (!stages.has(row.stage) || (row.templateId != null && otherIds.has(row.templateId))));
 }
 
 export function staleOpenCopies(
@@ -384,7 +489,7 @@ function doneThroughIndex(template: TemplateStep[], card: CardJourney): number {
   const index = matchIndex(template, card);
   if (index < 0) return -1;
   if (card.stage === "Discarded" || card.stage === "Lost") return index;
-  if (!card.step && template[index]?.stage === card.stage) return index;
+  if (!card.step && template[index]?.stage === card.stage) return entryStepDone(card.pipeline, card.stage) ? index : index - 1;
   return index - 1;
 }
 

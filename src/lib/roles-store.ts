@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { mergeFieldMeta, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { parseFieldMeta } from "@/lib/enrich";
 import type { PmPosting } from "@/lib/job-boards";
@@ -13,8 +14,9 @@ export async function saveRoleCheck(recordId: string, company: string, check: Ro
   const existing = await db.record.findUnique({
     where: { id: recordId },
     select: {
-      rolesCheckedAt: true,
+      companyId: true,
       fieldMeta: true,
+      org: { select: { rolesCheckedAt: true, fieldMeta: true } },
       matchOverride: true,
       matchRate: true,
       jobPostUrl: true,
@@ -26,7 +28,7 @@ export async function saveRoleCheck(recordId: string, company: string, check: Ro
   const count = found ? check.roles.length : null;
   const source = check.careersUrl;
   const previous = new Set(existing.jobDescriptions.map((job) => job.url));
-  const baseline = existing.rolesCheckedAt != null;
+  const baseline = existing.org.rolesCheckedAt != null;
   const cv = await db.masterCv.findUnique({ where: { id: 1 }, select: { updatedAt: true, text: true } });
   const filter = await readScoringFilter();
   const cvUpdatedAt = cv?.text.trim() ? cv.updatedAt : null;
@@ -89,15 +91,13 @@ export async function saveRoleCheck(recordId: string, company: string, check: Ro
     const fresh = check.roles.filter((role) => !previous.has(role.url));
     if (fresh.length) {
       await db.roleAlert.createMany({
-        data: fresh.map((role) => ({ recordId, title: role.title, url: role.url })),
+        data: fresh.map((role) => ({ companyId: existing.companyId, title: role.title, url: role.url })),
         skipDuplicates: true,
       });
     }
   }
 
-  await db.record.update({
-    where: { id: recordId },
-    data: {
+  await updateCard(recordId, {
       careersUrl: check.careersUrl,
       jobBoard: found ? check.board : check.status === "none" ? null : check.board,
       jobBoardSlug: found ? check.slug : null,
@@ -107,9 +107,8 @@ export async function saveRoleCheck(recordId: string, company: string, check: Ro
       openRoles: found ? String(count) : null,
       openRolesUrl: source,
       rolesCheckedAt: new Date(),
-      fieldMeta: stamp(existing.fieldMeta, source),
+      fieldMeta: stamp(mergeFieldMeta(existing.fieldMeta, existing.org.fieldMeta), source),
       matchRate,
-    },
   });
   try {
     revalidatePath("/");
@@ -122,7 +121,8 @@ export async function saveRoleCheck(recordId: string, company: string, check: Ro
 
 export async function loadRolePostings(recordId: string) {
   const rows = await db.jobDescription.findMany({
-    where: { recordId },
+    // A pasted description on a card with no job post link is not a role.
+    where: { recordId, NOT: { url: { startsWith: "paste:" } } },
     orderBy: { title: "asc" },
     select: {
       id: true,
@@ -157,16 +157,17 @@ export async function openRoleAlerts() {
   const rows = await db.roleAlert.findMany({
     where: { seenAt: null },
     orderBy: { createdAt: "desc" },
-    include: { record: { select: { id: true, company: true, name: true, stage: true } } },
+    include: {
+      company: {
+        select: { name: true, records: { select: { id: true, stage: true }, orderBy: { updatedAt: "desc" }, take: 1 } },
+      },
+    },
   });
-  return rows.map((row) => ({
-    id: row.id,
-    recordId: row.recordId,
-    company: row.record.company || row.record.name,
-    stage: row.record.stage,
-    title: row.title,
-    url: row.url,
-  }));
+  return rows.flatMap((row) => {
+    const card = row.company.records[0];
+    if (!card) return [];
+    return [{ id: row.id, recordId: card.id, company: row.company.name, stage: card.stage, title: row.title, url: row.url }];
+  });
 }
 
 export function rolePatch(check: RolesCheck, checkedAt = new Date()): {

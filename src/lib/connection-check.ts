@@ -1,5 +1,5 @@
 import { anthropicApiKey, redactSecret } from "@/lib/anthropic-key";
-import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { assertLocalWriteAllowed, previewReadOnly } from "@/lib/database-host";
 import { db } from "@/lib/db";
 import { checkAi } from "@/lib/gmail-ai";
 import { gmailAddress } from "@/lib/gmail-api";
@@ -53,6 +53,8 @@ async function runCheck(kind: CheckKind): Promise<{ ok: boolean; detail: string 
 }
 
 async function rememberCheck(kind: CheckKind, result: { ok: boolean; detail: string }) {
+  // A read-only preview still shows the result; it just does not keep it.
+  if (previewReadOnly()) return;
   assertLocalWriteAllowed();
   const now = new Date();
   const error = result.ok ? null : result.detail;

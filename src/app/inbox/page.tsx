@@ -7,7 +7,6 @@ import { SuggestionInbox, type InboxItem, type InboxKind } from "@/components/Su
 import { TIMEZONE } from "@/lib/constants";
 import { db } from "@/lib/db";
 import { loadDue } from "@/lib/due";
-import { googleConnected } from "@/lib/google";
 import { pendingSuggestionCount } from "@/lib/inbox";
 import { loadPipelineSettings } from "@/lib/pipeline-settings";
 import { parseLeadReasons, sortQueueByScore } from "@/lib/lead-score";
@@ -24,9 +23,8 @@ export default function Inbox() {
 
 async function InboxPage() {
   await connection();
-  const [rows, connected, due, inboxCount, settings] = await Promise.all([
+  const [rows, due, inboxCount, settings] = await Promise.all([
     db.suggestion.findMany({ where: { status: "pending" }, orderBy: { sourceDate: "desc" } }),
-    googleConnected(),
     loadDue(),
     pendingSuggestionCount(),
     loadPipelineSettings(),
@@ -41,7 +39,7 @@ async function InboxPage() {
   );
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-4 px-4 pb-24 pt-4 md:pb-4">
-      <AppHeader connected={connected} />
+      <AppHeader current="inbox" inboxCount={inboxCount} />
       <MainNav current="inbox" inboxCount={inboxCount} />
       <div>
         <h1 className="text-base font-semibold">Suggestions</h1>

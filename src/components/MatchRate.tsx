@@ -6,16 +6,29 @@ import { postJson } from "@/lib/client-fetch";
 import { AiAction } from "@/components/AiAction";
 import { AiCostDialog } from "@/components/AiCostDialog";
 import { handoffPrompt } from "@/lib/ai-handoff";
+import { crmBrand } from "@/lib/config";
+import { formatDisplayDate } from "@/lib/dates";
+import { matchWord } from "@/lib/drawer-sections";
+import { matchHandoff, matchState } from "@/lib/match";
 import { ElfWait } from "@/components/ElfWait";
 import { formatUsd, type AiQuote } from "@/lib/ai-prices";
+import { errorText } from "@/lib/error-text";
 
 export function MatchRate({
   recordId,
+  cardName,
+  autoRun = false,
   onScored,
 }: {
   recordId: string;
+  cardName: string;
+  // True right after a job description was saved: match it on its own.
+  autoRun?: boolean;
   onScored: (score: number | null) => void;
 }) {
+  const hasKey = crmBrand().hasAiKey;
+  const [running, setRunning] = useState(false);
+  const autoDone = useRef(false);
   const [view, setView] = useState<Awaited<ReturnType<typeof loadMatch>> | null>(null);
   const [draft, setDraft] = useState("");
   const [override, setOverride] = useState(false);
@@ -34,12 +47,22 @@ export function MatchRate({
       setDraft(next.jobText);
       setNumber(next.score?.toString() ?? "");
     }).catch((caught) => {
-      if (live) setError(caught instanceof Error ? caught.message : "Couldn't load the match.");
+      if (live) setError(errorText(caught, "Couldn't load the match."));
     });
     return () => {
       live = false;
     };
   }, [recordId]);
+
+  useEffect(() => {
+    if (!view || !autoRun || !hasKey || autoDone.current || running) return;
+    const state = matchState(view);
+    if (state !== "ready" && !(state === "scored" && view.stale && !view.override)) return;
+    autoDone.current = true;
+    void ask();
+    // ask only reads state that is current on this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, autoRun, hasKey, running]);
 
   async function saveText() {
     setError(null);
@@ -47,7 +70,7 @@ export function MatchRate({
       await saveJobText(recordId, draft);
       setView(await loadMatch(recordId));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save that description.");
+      setError(errorText(caught, "Couldn't save that description."));
     }
   }
 
@@ -66,13 +89,14 @@ export function MatchRate({
       }
       setQuote(await quoteMatch(pending.length));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't check the cost.");
+      setError(errorText(caught, "Couldn't check the cost."));
     }
   }
 
   async function score(items = queue.current) {
     setQuote(null);
     const batch = items.length > 1;
+    setRunning(true);
     if (batch) {
       setWait("running");
       setSummary(null);
@@ -103,8 +127,10 @@ export function MatchRate({
         setWait("done");
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't score that role.");
+      setError(errorText(caught, "Couldn't score that role."));
       if (batch) setWait("error");
+    } finally {
+      setRunning(false);
     }
   }
 
@@ -117,11 +143,13 @@ export function MatchRate({
       onScored(saved.matchRate);
       setOverride(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save that number.");
+      setError(errorText(caught, "Couldn't save that number."));
     }
   }
 
-  if (!view) return <p className="text-sm text-ink-muted">Match rate</p>;
+  if (!view) return <p className="text-sm text-ink-muted">Loading the match...</p>;
+  const state = matchState(view);
+  const runLabel = state === "scored" ? "Run again" : "Run match";
 
   return (
     <div className="flex flex-col gap-2 text-sm">
@@ -130,37 +158,72 @@ export function MatchRate({
           Company fit (research estimate) · {view.companyFit}
         </p>
       ) : null}
-      {view.score == null && !view.override ? (
-        <p className="text-ink-muted">No score yet: add a job post or check roles</p>
-      ) : null}
-      <div className="flex items-center justify-between gap-2">
-        <p>
-          {view.override ? <span className="text-xs text-ink-muted">Override {view.score}</span> : null}
-          {view.stale ? <span className="text-xs text-accent-warm">Out of date</span> : null}
-        </p>
-        {view.hasCv && view.hasJd ? (
-          <AiAction prompt={handoffPrompt("match", { recordId })}>
-            <button type="button" className="cursor-pointer text-accent" onClick={() => void ask()}>
-              {view.score == null ? "Score" : "Score again"}
-            </button>
-          </AiAction>
-        ) : null}
-      </div>
-      {!view.hasCv ? <p className="text-ink-muted">Add a master CV in Settings to score this role.</p> : null}
-      {view.hasCv && !view.hasJd ? (
+      {state === "no_cv" ? <p className="text-ink-muted">Add your Master CV in Settings to match this role.</p> : null}
+      {state === "no_jd" ? (
         <>
+          <p className="text-ink-muted">No job description yet. Get it in Job description above and the match runs on its own.</p>
           <textarea
             aria-label="Job description"
             value={draft}
-            rows={4}
-            placeholder="Paste the job description"
+            rows={3}
+            placeholder="Or paste the job description here"
             onChange={(event) => setDraft(event.target.value)}
             className="rounded-lg border border-line bg-card px-2 py-2"
           />
-          <button type="button" className="self-start rounded-lg border border-line px-2 py-1 text-xs" onClick={() => void saveText()}>
-            Save description
-          </button>
+          {draft.trim() ? (
+            <button type="button" className="self-start rounded-lg border border-line px-2 py-1 text-xs" onClick={() => void saveText().then(() => { autoDone.current = false; })}>
+              Save description
+            </button>
+          ) : null}
         </>
+      ) : null}
+      {state === "scored" && view.score != null ? (
+        <div className="flex flex-col gap-1">
+          <p className="flex flex-wrap items-baseline gap-2">
+            <span className="text-2xl font-semibold text-ink">{view.score}</span>
+            <span className="text-ink">{matchWord(view.score)}</span>
+            {view.override && !view.matchedAt ? <span className="text-xs text-ink-muted">set by hand</span> : null}
+            {view.stale ? (
+              <span className="rounded-full bg-[#C4841D]/15 px-2 py-0.5 text-xs font-semibold text-[#9a6512] dark:text-[#e0b062]" title="The Master CV or the job description changed since this match.">
+                Out of date
+              </span>
+            ) : null}
+          </p>
+          {view.reasons.length || view.missing.length ? (
+            <ul className="flex flex-col gap-0.5">
+              {view.reasons.map((reason) => (
+                <li key={`+${reason}`} className="text-ink">
+                  <span className="mr-1 font-semibold text-good">+</span>
+                  {reason}
+                </li>
+              ))}
+              {view.missing.map((reason) => (
+                <li key={`-${reason}`} className="text-ink">
+                  <span className="mr-1 font-semibold text-accent-warm">-</span>
+                  {reason}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+      {state === "ready" || state === "scored" ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {running ? (
+            <span className="text-ink-muted" role="status">
+              Matching...
+            </span>
+          ) : view.hasCv && view.hasJd ? (
+            hasKey ? (
+              <button type="button" className="cursor-pointer font-semibold text-accent" onClick={() => void ask()}>
+                {runLabel}
+              </button>
+            ) : (
+              <CopyMatchPrompt prompt={matchHandoff({ id: recordId, name: cardName })} />
+            )
+          ) : null}
+          {state === "scored" && view.matchedAt ? <span className="text-xs text-ink-muted">Matched {formatDisplayDate(new Date(view.matchedAt))}</span> : null}
+        </div>
       ) : null}
       {override ? (
         <div className="flex gap-2">
@@ -198,6 +261,20 @@ export function MatchRate({
   );
 }
 
+function CopyMatchPrompt({ prompt }: { prompt: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="cursor-pointer font-semibold text-accent"
+      title="Copies a prompt for Claude, ChatGPT, or Cursor with the CRM connected. Your Master CV is not in it."
+      onClick={() => void navigator.clipboard.writeText(prompt).then(() => setCopied(true))}
+    >
+      {copied ? "Copied. Paste it in your AI" : "Match with your AI"}
+    </button>
+  );
+}
+
 export function MatchFlow({ ids }: { ids: string[] }) {
   const [quote, setQuote] = useState<AiQuote | null>(null);
   const [wait, setWait] = useState<"running" | "done" | "error" | null>(null);
@@ -223,7 +300,7 @@ export function MatchFlow({ ids }: { ids: string[] }) {
       }
       setQuote(await quoteMatch(pending.length));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't check the cost.");
+      setError(errorText(caught, "Couldn't check the cost."));
     }
   }
 
@@ -267,7 +344,7 @@ export function MatchFlow({ ids }: { ids: string[] }) {
         setWait(failed && scored === 0 ? "error" : "done");
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't score those cards.");
+      setError(errorText(caught, "Couldn't score those cards."));
       if (!quiet) setWait("error");
     }
   }

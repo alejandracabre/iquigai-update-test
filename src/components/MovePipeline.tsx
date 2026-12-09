@@ -13,6 +13,7 @@ import {
   suggestPipelineMove,
   type PipelineUndo,
 } from "@/lib/pipeline-move";
+import { errorText } from "@/lib/error-text";
 
 export function MovePipelineControl({
   card,
@@ -21,6 +22,7 @@ export function MovePipelineControl({
   open: controlledOpen,
   onOpenChange,
   onBeforeOpen,
+  hideButton = false,
 }: {
   card: BoardCard;
   onMoved: (next: BoardCard, undo: PipelineUndo) => void;
@@ -28,6 +30,7 @@ export function MovePipelineControl({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onBeforeOpen?: () => boolean;
+  hideButton?: boolean;
 }) {
   const pipelineNames = usePipelineLabels();
   const second = useSecondPipeline();
@@ -82,7 +85,7 @@ export function MovePipelineControl({
         },
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't move that card.");
+      setError(errorText(caught, "Couldn't move that card."));
       setPending(false);
     }
   }
@@ -91,7 +94,7 @@ export function MovePipelineControl({
 
   return (
     <div className={compact ? "relative" : undefined}>
-      {!open || compact ? (
+      {!hideButton && (!open || compact) ? (
         <button
           type="button"
           className={

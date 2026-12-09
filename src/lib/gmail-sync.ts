@@ -2,8 +2,10 @@ import { addTouch, createRecord, updateRecord } from "@/app/actions/records";
 import { costFromUsage, emptyUsage, quoteFromSpend } from "@/lib/ai-prices";
 import { monthSpend, recordAiRun } from "@/lib/ai-spend";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
-import { createGmailDraft, deleteGmailDraft, ensureCrmLabel, gmailAddress, labelThread, listThreadIds, loadThread } from "@/lib/gmail-api";
+import { personEmailsByCard } from "@/lib/people-store";
+import { createGmailDraft, deleteGmailDraft, ensureCrmLabel, gmailAddress, labelThread, listThreadIds, loadThread, threadForDraft } from "@/lib/gmail-api";
 import { classifyMail, writeMailDraft } from "@/lib/gmail-ai";
 import { gmailSearchQuery, matchGmailRecord, planGmailSuggestion, plainVoice, type GmailRecord } from "@/lib/gmail-plan";
 import { googleAccessToken } from "@/lib/google-auth";
@@ -42,9 +44,9 @@ export async function syncGmail(): Promise<{ created: number; read: number; cost
     if (blocked) throw new Error(blocked);
     const [records, contacts] = await Promise.all([
       db.record.findMany({
-        select: { id: true, pipeline: true, stage: true, company: true, name: true, aliases: true, website: true, gmailThreadIds: true },
-      }),
-      db.contact.findMany({ select: { email: true, recordId: true } }),
+        select: { id: true, pipeline: true, stage: true, name: true, gmailThreadIds: true , org: true },
+      }).then((rows) => rows.map(cardView)),
+      personEmailsByCard(),
     ]);
     const linked = new Set(records.flatMap((record) => storedIds(record.gmailThreadIds)));
     const cards: GmailRecord[] = records.map((record) => ({
@@ -156,7 +158,7 @@ export async function prepareDraft(input: { recordId: string; kind: DraftKind; w
   threadId: string | null;
   inReplyTo: string | null;
 }> {
-  const record = await db.record.findUnique({ where: { id: input.recordId } });
+  const record = await db.record.findUnique({ where: { id: input.recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null));
   if (!record) throw new Error("Record not found");
   const company = record.company || record.name;
   const threadId = storedIds(record.gmailThreadIds)[0] ?? null;
@@ -165,15 +167,12 @@ export async function prepareDraft(input: { recordId: string; kind: DraftKind; w
   let subject = company;
   let inReplyTo: string | null = null;
   const token = await googleAccessToken({ refresh: false });
-  if (token && threadId) {
-    const me = await gmailAddress(token);
-    const thread = await loadThread(token, threadId, me);
-    if (thread && !thread.own) {
-      excerpt = thread.body || thread.quote;
-      to = thread.replyTo;
-      subject = thread.subject.toLowerCase().startsWith("re:") ? thread.subject : `Re: ${thread.subject}`;
-      inReplyTo = thread.messageId;
-    }
+  const thread = token && threadId ? await threadForDraft(token, threadId) : null;
+  if (thread) {
+    excerpt = thread.excerpt;
+    to = thread.to;
+    subject = thread.subject;
+    inReplyTo = thread.inReplyTo;
   }
   const text = await writeMailDraft({
     kind: input.kind,

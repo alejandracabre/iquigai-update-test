@@ -84,7 +84,8 @@ export function matchCalendarEvent(
   ownEventIds: Set<string>,
 ): { recordId: string; company: string } | null {
   if (!event.id || ownEventIds.has(event.id)) return null;
-  if (event.description.includes(crmPublicUrl())) return null;
+  const ownUrl = crmPublicUrl();
+  if (ownUrl && event.description.includes(ownUrl)) return null;
   const text = `${event.summary}\n${event.description}`;
   const ranked = records
     .map((record) => ({ record, length: nameHit(text, record) }))

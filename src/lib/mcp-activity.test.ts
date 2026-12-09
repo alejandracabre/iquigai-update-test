@@ -138,3 +138,20 @@ function snap(patch: Partial<CardSnap> = {}): CardSnap {
     ...patch,
   };
 }
+
+test("an edited contact keeps their old fields in the undo", () => {
+  const before = { firstName: "https://www.linkedin.com/in/kai-r-4f2c9d1e7/", lastName: "", title: null, company: null, companyId: null, email: null, relationship: "other" };
+  const undo = withNotes(null, "card-1", {
+    ...emptyMcpNotes(),
+    people: [{ personId: "p1", created: false, linkId: null, linkCreated: false, status: "Invite sent", title: null, before }],
+  });
+  assert.equal(undo?.type, "restore");
+  if (undo && undo.type === "restore") assert.deepEqual(undo.personUndos?.[0]?.before, before);
+});
+
+test("a contact change with no card is still undoable", () => {
+  const person = { personId: "p1", created: false, linkId: null, linkCreated: false, status: "Connected", title: "CTO" };
+  const undo = withNotes(null, "", { ...emptyMcpNotes(), people: [person] });
+  assert.equal(undo?.type, "restore");
+  assert.equal(withNotes(null, null, { ...emptyMcpNotes(), people: [person] }), null);
+});

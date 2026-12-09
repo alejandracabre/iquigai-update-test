@@ -8,14 +8,27 @@ Your data stays in your database. Each install is one person's CRM on their own 
 
 Setup takes about 15 minutes. Follow `docs/setup.md`.
 
+## What's new in v0.2.0
+
+- **Contacts** linked to companies, with a role on each card.
+- **Companies shared by cards**: edit the company once, every card at that company shows it.
+- **Three-column card window** (Opportunity, Company, Contacts) with collapsible sections.
+- **Journey chips**, one row per phase, ticked automatically when a card moves.
+- **Drafts menu**: tailored CV, cover letter, proposal, emails, LinkedIn message, thank you note. Nothing is sent.
+- **Get job description** from the job post link, then **Run match** against your Master CV.
+- **Lead score** with reasons, open questions, and "Improve this score".
+
+Full notes: `RELEASE_NOTES.md`. Updating from v0.1.0: back up your database first, then follow "Get new versions" below. Reconnect your AI app after the update (tools_version 14).
+
 ## What it does
 
 - **Two pipelines on a board.** Job search (Lead, Applied, In progress, Offer, Discarded) and freelance work (Lead, Contacted, In progress, Closed, Lost). Drag cards, or use the dropdown on a phone.
 - **Today list.** Cards with a next step due, or no touch in 14 days, show up so nothing goes quiet.
+- **Companies and contacts.** Cards at one company share its details. Contacts belong to a company and have a role on each card.
 - **Interview rounds and steps.** Adding a round moves the card forward and records how far each process got. Nothing moves backwards on its own.
 - **Gmail and Calendar, read only.** New mail becomes suggestions you approve before anything changes. The CRM saves drafts in Gmail. It never sends email.
 - **AI help, your choice.** Enrich a company, score a lead, match a posting to your CV, or draft a short reply. Use your own Anthropic key, or skip the key and do the same work in a chat app through the MCP connector.
-- **MCP server.** Connect a chat app at `{CRM_PUBLIC_URL}/api/mcp`. New connections are read only. Writes are allowed per tool, and every write can be undone.
+- **MCP server.** Connect a chat app with the link in Settings > AI connections. New connections are read only. Writes are allowed per tool, and every write can be undone.
 - **Performance page.** A funnel of how far each application got.
 - **Weekly backups** to Vercel Blob, a light sand theme with dark mode, and push reminders.
 
@@ -26,12 +39,10 @@ Setup takes about 15 minutes. Follow `docs/setup.md`.
    - `APP_PASSWORD`: the password that logs you in at `/crm/login`.
    - `APP_SECRET`: a long random string. Run `openssl rand -base64 32`.
 3. The first production build applies the database migrations.
-4. After the first deploy, set `CRM_PUBLIC_URL` to your address plus `/crm` (for example `https://iquigai-crm.vercel.app/crm`) and `CRM_ALLOWED_ORIGINS` to the same host with no scheme. Redeploy.
-5. Optional: add `ANTHROPIC_API_KEY`, Google OAuth (`docs/google-setup.md`), push keys, `CRON_SECRET`, and a Blob store for backups. Every variable is explained in `.env.example`.
+4. Nothing else is needed for the address. On Vercel the app uses your production domain plus `/crm`. Set `CRM_PUBLIC_URL` (and optionally `CRM_ALLOWED_ORIGINS`) only for a custom domain, then redeploy.
+5. Optional: add `ANTHROPIC_API_KEY`, Google (`docs/google-setup.md`, set up from Settings with no redeploy), push keys, `CRON_SECRET`, and a Blob store for backups. Every variable is explained in `.env.example`.
 
-`CRM_PRODUCTION_HOST` is not needed on Vercel. It only protects local scripts.
-
-Preview builds skip migrations. Point previews at a separate Neon branch, never at production.
+`CRM_PRODUCTION_HOST` is not needed for production. Preview builds skip migrations. Best practice: point Preview deployments at a separate Neon branch and set `CRM_PRODUCTION_HOST` for Preview. If you can't, Iquigai makes previews read only when they use your production database, or when `CRM_PRODUCTION_HOST` is not set for Preview.
 
 ## Run it locally
 
@@ -57,13 +68,25 @@ Open [http://localhost:3000/crm](http://localhost:3000/crm). Leave `APP_PASSWORD
 
 ## Connect a chat app
 
-The connector URL is `{CRM_PUBLIC_URL}/api/mcp`. Step by step setup for each app is in `docs/mcp.md`.
+Open Settings > AI connections and copy the link under **Connect your AI**. Step by step setup for each app is in `docs/mcp.md`. To get new versions later, see `docs/update.md`.
 
-What each app needs (checked Dec 6, 2026):
+What each app needs (checked Dec 6, 2026; ChatGPT updated Dec 9):
 
 - **Claude** (claude.ai, Claude Desktop): custom connectors work on every plan, including Free. Free allows one custom connector. On Team and Enterprise, an owner adds the connector first. The CRM must be reachable on the public internet, which a Vercel deploy is.
-- **ChatGPT**: custom MCP servers are on ChatGPT web only. Business and Enterprise/Edu get full access, including writes, and an admin or owner adds the server. Pro can connect with read and fetch only, so the CRM's write tools will not run. OpenAI's help page does not list Plus.
+- **ChatGPT**: custom MCP servers need Developer mode on the web. Plans vary, check yours.
 - **Claude Code, Cursor, Codex**: connect with a bearer token from Settings > AI connections. See `docs/mcp.md`. Cursor should work, not tested yet.
+
+## Get new versions
+
+Your deploy is your own copy of this repo. To update:
+
+1. Read the release notes on the [releases page](https://github.com/alejandracabre/iquigai/releases).
+2. Back up your database: in the Neon console, create a branch of it.
+3. If your repo is a fork, open it on GitHub and click **Sync fork**, then **Update branch**. If you used the Deploy button, your repo is not a fork: follow the one-time steps in `docs/update.md`.
+4. Vercel deploys the new version and runs the database migrations during the build.
+5. If the release notes say the tool list changed, remove the connector in your chat app and add it again.
+
+Your data, password, and Vercel variables are not part of the code, so updating does not touch them. Details and rollback: `docs/update.md`.
 
 ## Privacy
 

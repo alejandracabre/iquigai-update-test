@@ -7,6 +7,7 @@ import { AiAction } from "@/components/AiAction";
 import { AiCostDialog } from "@/components/AiCostDialog";
 import { handoffPrompt } from "@/lib/ai-handoff";
 import type { AiQuote } from "@/lib/ai-prices";
+import { errorText } from "@/lib/error-text";
 
 const KINDS = [
   { id: "reply", label: "Draft reply" },
@@ -46,7 +47,7 @@ export function GmailDraftButtons({
       setQuote(await getAiQuote("gmail", 1));
       setKind(next);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't check the cost.");
+      setError(errorText(caught, "Couldn't check the cost."));
     }
   }
 
@@ -65,7 +66,7 @@ export function GmailDraftButtons({
       setInReplyTo(draft.inReplyTo);
     } catch (caught) {
       setText("");
-      setError(caught instanceof Error ? caught.message : "Couldn't write that draft.");
+      setError(errorText(caught, "Couldn't write that draft."));
     } finally {
       setPending(false);
     }
@@ -78,7 +79,7 @@ export function GmailDraftButtons({
       const saved = await saveGmailDraft({ recordId, to, subject, body: text, threadId, inReplyTo });
       setLink(saved.url);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save that draft.");
+      setError(errorText(caught, "Couldn't save that draft."));
     } finally {
       setPending(false);
     }
