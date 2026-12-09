@@ -10,6 +10,9 @@
 # It works for forks and for copies made with the Deploy button: it copies the
 # release's files, it does not merge git histories.
 #
+# Updating replaces all app files. Any changes you made to the code will be
+# lost. Your data is not touched.
+#
 # Files in .github/workflows are left as they are, because GitHub does not let
 # a workflow change workflow files. The summary says when they differ.
 name: Update Iquigai CRM
@@ -19,6 +22,10 @@ on:
     inputs:
       version:
         description: "Version to install, for example v0.3.0-beta. Leave empty for the latest release."
+        required: false
+        default: ""
+      confirm:
+        description: "Only to go back to an older version: type downgrade."
         required: false
         default: ""
 
@@ -36,12 +43,15 @@ jobs:
       UPSTREAM: alejandracabre/iquigai
       GH_TOKEN: ${{ github.token }}
       REQUESTED: ${{ inputs.version }}
+      CONFIRM: ${{ inputs.confirm }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      - name: Stop in the Iquigai source repo
-        if: github.repository == 'alejandracabre/iquigai'
+      - name: Stop in the Iquigai source repos
+        if: github.repository == 'alejandracabre/iquigai' || github.repository == 'alejandracabre/ale-crm'
+        env:
+          REPO: ${{ github.repository }}
         run: |
-          echo "::error::This workflow updates a copy of Iquigai CRM. It does nothing in alejandracabre/iquigai itself."
+          echo "::error::This workflow updates a copy of Iquigai CRM. It does nothing in $REPO itself."
           exit 1
 
       - name: Check out your repo
@@ -71,6 +81,40 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Installing $TAG from $UPSTREAM"
+
+      - name: Check for a downgrade
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          set -euo pipefail
+          CURRENT=$(node -p "try { require('./package.json').version || '' } catch { '' }")
+          # Older means a lower x.y.z, or the same x.y.z with a lower pre-release
+          # when both have one. A version that cannot be read never blocks.
+          OLDER=$(node -e '
+            const parse = (v) => { const m = String(v).trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/); return m ? { core: [+m[1], +m[2], +m[3]], pre: m[4] ? m[4].split(".") : [] } : null; };
+            const a = parse(process.argv[1]), b = parse(process.argv[2]);
+            if (!a || !b) { console.log("no"); process.exit(0); }
+            for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) { console.log(a.core[i] < b.core[i] ? "yes" : "no"); process.exit(0); }
+            if (!a.pre.length || !b.pre.length) { console.log("no"); process.exit(0); }
+            for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+              const x = a.pre[i], y = b.pre[i];
+              if (x === y) continue;
+              if (x === undefined) { console.log("yes"); process.exit(0); }
+              if (y === undefined) { console.log("no"); process.exit(0); }
+              const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+              const less = xn && yn ? +x < +y : xn !== yn ? xn : x < y;
+              console.log(less ? "yes" : "no"); process.exit(0);
+            }
+            console.log("no");
+          ' "$TAG" "$CURRENT")
+          if [ "$OLDER" = "yes" ]; then
+            if [ "$(echo "$CONFIRM" | tr '[:upper:]' '[:lower:]' | tr -d ' ')" = "downgrade" ]; then
+              echo "::warning::Going back from v${CURRENT#v} to $TAG because you typed downgrade."
+            else
+              echo "::error title=This is an older version::$TAG is older than your current v${CURRENT#v}. Going back can break your database. To do it anyway, type downgrade in the confirm box."
+              exit 1
+            fi
+          fi
 
       - name: Download the release
         env:
@@ -150,6 +194,8 @@ jobs:
               echo "### Already on $TAG"
               echo "Your files already match this release. Nothing to do."
             fi
+            echo
+            echo "Updating replaces all app files. Any changes you made to the code will be lost. Your data is not touched."
             if [ -n "$WORKFLOWS" ]; then
               echo
               echo "Workflow files differ from $TAG and were left as they are (GitHub does not let a workflow change them):"
