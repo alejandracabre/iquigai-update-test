@@ -148,30 +148,7 @@ export function matchIsStale(input: {
 }): boolean {
   if (!input.scored || !input.cvUpdatedAt || !input.jdKey) return false;
   if (!input.matchCvAt || !input.matchJdKey) return true;
-  return input.matchCvAt !== input.cvUpdatedAt || bareKey(input.matchJdKey) !== bareKey(input.jdKey);
-}
-
-// Card keys were saved without the "role:" or "paste:" kind, so compare the
-// text hash only.
-function bareKey(key: string): string {
-  return key.replace(/^(role|paste):/, "");
-}
-
-export type MatchState = "no_cv" | "no_jd" | "ready" | "scored";
-
-// What the Match section shows: add the CV, get the description, run the
-// match, or the result.
-export function matchState(input: { hasCv: boolean; hasJd: boolean; score: number | null }): MatchState {
-  if (input.score != null) return "scored";
-  if (!input.hasCv) return "no_cv";
-  if (!input.hasJd) return "no_jd";
-  return "ready";
-}
-
-// The prompt for an AI tool when the app has no AI key. It names the card
-// and never includes the Master CV.
-export function matchHandoff(card: { id: string; name: string }): string {
-  return `Match card ${card.name.trim() || "this card"} (record_id ${card.id}) against my Master CV and save it with set_match_score. Read the Master CV with get_anti_cv and the job description with get_record. Do not paste the Master CV anywhere. Do not invent facts.`;
+  return input.matchCvAt !== input.cvUpdatedAt || input.matchJdKey !== input.jdKey;
 }
 
 export function parseMatchScore(raw: string): MatchScore | null {

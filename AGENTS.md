@@ -9,7 +9,7 @@ Next.js (App Router) + TypeScript + Tailwind, Prisma + Postgres, dnd-kit, Anthro
 ## Database
 Local work uses the database URL in `.env.local`. Never run scripts, migrations, or deletes against the production database unless the owner explicitly agrees in that conversation. That includes `prisma migrate deploy`, `prisma db push`, seeds, imports, and one-off scripts.
 
-Before any command that writes data, print the database host it will use. If `CRM_PRODUCTION_HOST` is missing, the write stops and says why, because the script cannot tell a production database from a dev one. If the host contains that value, stop. That endpoint is production. Only a Vercel production deploy (`VERCEL_ENV=production`) skips this, because it writes to its own database. Previews still need the marker. Do not print passwords or full connection strings. Personal host names belong in `AGENTS.local.md`, which is not committed.
+Before any command that writes data, print the database host it will use. Outside a Vercel deployment, if `CRM_PRODUCTION_HOST` is missing, the write stops and says why, because the script cannot tell a production database from a dev one. If the host contains that value, stop. That endpoint is production. On Vercel (`VERCEL_ENV` is production or preview), the app writes to its own database and does not need the marker. Do not print passwords or full connection strings. Personal host names belong in `AGENTS.local.md`, which is not committed.
 
 `npm run build` generates the Prisma client and builds the app. It does not migrate. Migrations run only in `npm run vercel-build`, which Vercel uses on deploy.
 

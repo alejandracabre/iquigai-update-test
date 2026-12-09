@@ -5,7 +5,6 @@ import { formatInTimeZone } from "date-fns-tz";
 import { TIMEZONE } from "@/lib/constants";
 import { torontoNoon } from "@/lib/dates";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
-import { cardView, foldCompanyInto, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import {
   isEnrichField,
@@ -31,7 +30,7 @@ export async function acceptEnrichment(input: { id: string; fields: AcceptField[
   duplicates: { id: string; company: string }[];
 }> {
   assertLocalWriteAllowed();
-  const record = await db.record.findUnique({ where: { id: input.id }, include: { org: true } }).then((found) => (found ? cardView(found) : null));
+  const record = await db.record.findUnique({ where: { id: input.id } });
   if (!record) throw new Error("Record not found");
   const meta = parseFieldMeta(record.fieldMeta);
   const data: Record<string, string | Date | null> = {};
@@ -57,7 +56,7 @@ export async function acceptEnrichment(input: { id: string; fields: AcceptField[
   }
   if (Object.keys(data).length > 0) {
     data.fieldMeta = JSON.stringify(meta);
-    const updated = await updateCard(record.id, data);
+    const updated = await db.record.update({ where: { id: record.id }, data });
     revalidatePath("/");
     revalidatePath("/performance");
     return { patch: patchFrom(updated), duplicates };
@@ -69,8 +68,8 @@ export async function mergeRecords(keepId: string, dropId: string): Promise<{ ke
   assertLocalWriteAllowed();
   if (!keepId || !dropId || keepId === dropId) throw new Error("Pick two different cards");
   const [keep, drop] = await Promise.all([
-    db.record.findUnique({ where: { id: keepId }, include: { org: true } }).then((found) => (found ? cardView(found) : null)),
-    db.record.findUnique({ where: { id: dropId }, include: { org: true } }).then((found) => (found ? cardView(found) : null)),
+    db.record.findUnique({ where: { id: keepId } }),
+    db.record.findUnique({ where: { id: dropId } }),
   ]);
   if (!keep || !drop) throw new Error("Record not found");
   await db.$transaction(async (tx) => {
@@ -85,14 +84,8 @@ export async function mergeRecords(keepId: string, dropId: string): Promise<{ ke
     const dropOffer = await tx.offer.findUnique({ where: { recordId: dropId }, select: { id: true } });
     if (dropOffer && keepOffer) await tx.offer.delete({ where: { id: dropOffer.id } });
     else if (dropOffer) await tx.offer.update({ where: { id: dropOffer.id }, data: { recordId: keepId } });
-    const keptPeople = new Set((await tx.personLink.findMany({ where: { recordId: keepId }, select: { personId: true } })).map((link) => link.personId));
-    await tx.personLink.deleteMany({ where: { recordId: dropId, personId: { in: [...keptPeople] } } });
-    await tx.personLink.updateMany({ where: { recordId: dropId }, data: { recordId: keepId } });
-    await tx.draft.updateMany({ where: { recordId: dropId }, data: { recordId: keepId } });
-    if (keep.companyId !== drop.companyId) await foldCompanyInto(tx, keep.companyId, drop.companyId);
-    await updateCard(keepId, mergedData(keep, drop), tx);
+    await tx.record.update({ where: { id: keepId }, data: mergedData(keep, drop) });
     await tx.record.delete({ where: { id: dropId } });
-    if (keep.companyId !== drop.companyId) await tx.company.delete({ where: { id: drop.companyId } });
   });
   revalidatePath("/");
   revalidatePath("/today");
@@ -104,9 +97,9 @@ async function findWebsiteDuplicate(website: string, selfId: string): Promise<{ 
   const host = websiteHost(website);
   if (!host) return null;
   const records = await db.record.findMany({
-    where: { id: { not: selfId }, org: { website: { not: null } } },
-    select: { id: true, name: true, org: true },
-  }).then((rows) => rows.map(cardView));
+    where: { id: { not: selfId }, website: { not: null } },
+    select: { id: true, company: true, name: true, website: true },
+  });
   const match = records.find((record) => websiteHost(record.website) === host);
   if (!match) return null;
   return { id: match.id, company: match.company || match.name };

@@ -1,5 +1,4 @@
 import {
-  boardFromJobPosts,
   boardFromUrl,
   boardPageUrl,
   careersLinks,
@@ -7,7 +6,6 @@ import {
   hopLinks,
   htmlToText,
   jobsFromHtml,
-  mayGuessBoard,
   pageNeedsReading,
   parseAshby,
   parseBamboo,
@@ -71,20 +69,7 @@ const empty: RolesCheck = {
   message: "No public job board found",
 };
 
-export async function checkCompanyRoles(input: {
-  website: string | null;
-  company: string;
-  boardUrl?: string | null;
-  // Job post links of the company's cards. Their board comes first.
-  jobPostUrls?: Array<string | null>;
-}): Promise<RolesCheck> {
-  const posts = input.jobPostUrls ?? [];
-  const fromPost = boardFromJobPosts(posts);
-  if (fromPost) {
-    const boardUrl = boardPageUrl(fromPost);
-    const direct = await resolveBoard(boardUrl, [boardUrl], false);
-    if (direct) return direct;
-  }
+export async function checkCompanyRoles(input: { website: string | null; company: string; boardUrl?: string | null }): Promise<RolesCheck> {
   const manual = absolute(input.boardUrl ?? null);
   if (manual && boardFromUrl(manual)) {
     const direct = await resolveBoard(manual, [manual], false);
@@ -147,14 +132,12 @@ export async function checkCompanyRoles(input: {
     return { ...empty, status: "needs-reading", careersUrl, path: trail, message: null };
   }
 
-  const guessed = mayGuessBoard(posts) ? slugFromDomain(homepage.url) : null;
+  const guessed = slugFromDomain(homepage.url);
   if (guessed) {
     for (const kind of GUESSED_BOARDS) {
       const candidate = { board: kind, slug: guessed };
       const roles = await fetchBoard(candidate);
-      // Some boards answer with an empty list for any name, so an empty
-      // guess proves nothing.
-      if (!roles?.length) continue;
+      if (!roles) continue;
       const homeUrl = boardPageUrl(candidate);
       return {
         status: "found",

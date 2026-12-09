@@ -10,7 +10,6 @@ import { handoffPrompt } from "@/lib/ai-handoff";
 import { GmailDraftButtons } from "@/components/GmailDraftButtons";
 import type { AiQuote } from "@/lib/ai-prices";
 import { draftLayout, type DraftId } from "@/lib/drafts";
-import { errorText } from "@/lib/error-text";
 
 const LABELS: Record<DraftId, string> = {
   first_touch: "Draft first touch",
@@ -25,10 +24,10 @@ const LABELS: Record<DraftId, string> = {
 const GMAIL = ["reply", "follow_up", "thank_you"] as const;
 const COMING = "Coming with the CV studio: upload your CV in Settings > My CV";
 
-export function DraftActions({ recordId, company, nextStep, only }: { recordId: string; company: string; nextStep: string | null; only?: DraftId[] }) {
+export function DraftActions({ recordId, company, nextStep }: { recordId: string; company: string; nextStep: string | null }) {
   const layout = draftLayout(nextStep);
   const [more, setMore] = useState(false);
-  const visible = only ?? (more ? [...layout.primary, ...layout.more] : layout.primary);
+  const visible = more ? [...layout.primary, ...layout.more] : layout.primary;
   const gmail = GMAIL.filter((id) => visible.includes(id));
   const [quote, setQuote] = useState<AiQuote | null>(null);
   const [text, setText] = useState("");
@@ -47,7 +46,7 @@ export function DraftActions({ recordId, company, nextStep, only }: { recordId: 
     try {
       setQuote(await getAiQuote("first-touch", 1));
     } catch (caught) {
-      setError(errorText(caught, "Couldn't check the cost."));
+      setError(caught instanceof Error ? caught.message : "Couldn't check the cost.");
     }
   }
 
@@ -64,7 +63,7 @@ export function DraftActions({ recordId, company, nextStep, only }: { recordId: 
       setOpenLabel(draft.openLabel);
     } catch (caught) {
       setText("");
-      setError(errorText(caught, "Couldn't write that draft."));
+      setError(caught instanceof Error ? caught.message : "Couldn't write that draft.");
     } finally {
       setPending(false);
     }
@@ -78,7 +77,7 @@ export function DraftActions({ recordId, company, nextStep, only }: { recordId: 
       setCopied(true);
       setOfferDone(true);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't copy that."));
+      setError(caught instanceof Error ? caught.message : "Couldn't copy that.");
     }
   }
 
@@ -90,7 +89,7 @@ export function DraftActions({ recordId, company, nextStep, only }: { recordId: 
       setOfferDone(false);
       setNotice("Networking marked done.");
     } catch (caught) {
-      setError(errorText(caught, "Couldn't mark Networking done."));
+      setError(caught instanceof Error ? caught.message : "Couldn't mark Networking done.");
     } finally {
       setPending(false);
     }
@@ -111,7 +110,7 @@ export function DraftActions({ recordId, company, nextStep, only }: { recordId: 
       ].filter((line): line is string => Boolean(line));
       setPrep(lines.join("\n") || "Add prep on the Journey timeline.");
     } catch (caught) {
-      setError(errorText(caught, "Couldn't open the prep sheet."));
+      setError(caught instanceof Error ? caught.message : "Couldn't open the prep sheet.");
     } finally {
       setPending(false);
     }
@@ -142,7 +141,7 @@ export function DraftActions({ recordId, company, nextStep, only }: { recordId: 
             </button>
           </AiAction>
         ))}
-        {!only && layout.more.length && !more ? (
+        {layout.more.length && !more ? (
           <button type="button" className="cursor-pointer text-sm text-accent" onClick={() => setMore(true)}>
             More drafts
           </button>

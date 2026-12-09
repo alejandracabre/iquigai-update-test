@@ -11,7 +11,6 @@ import { torontoNoon } from "@/lib/dates";
 import type { BoardCard } from "@/lib/board";
 import type { PipelineUndo } from "@/lib/pipeline-move";
 import { FRACTIONAL_CLOSED_STEPS, FRACTIONAL_PROGRESS_STEPS, OFFER_STEPS, PROGRESS_STEPS } from "@/lib/steps";
-import { errorText } from "@/lib/error-text";
 
 const OWN = "Write your own...";
 
@@ -83,7 +82,7 @@ export function QuickUpdateSheet({
       setList(next);
       setOwn(false);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't add that action."));
+      setError(caught instanceof Error ? caught.message : "Couldn't add that action.");
     } finally {
       setPending(false);
     }
@@ -170,7 +169,7 @@ export function QuickUpdateSheet({
       });
       onClose();
     } catch (caught) {
-      setError(errorText(caught, "Couldn't update that card."));
+      setError(caught instanceof Error ? caught.message : "Couldn't update that card.");
       setPending(false);
     }
   }

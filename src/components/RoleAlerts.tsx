@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { dismissRoleAlert } from "@/app/actions/roles";
-import { errorText } from "@/lib/error-text";
 
 export function RoleAlerts({
   items,
@@ -21,7 +20,7 @@ export function RoleAlerts({
       await dismissRoleAlert(id);
       setHidden((current) => [...current, id]);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't dismiss that role."));
+      setError(caught instanceof Error ? caught.message : "Couldn't dismiss that role.");
     }
   }
 

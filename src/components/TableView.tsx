@@ -15,7 +15,6 @@ import { isDue, type BoardCard, type BoardPipeline } from "@/lib/board";
 import { cardLinkSet, displayCompany } from "@/lib/card-links";
 import { cardNeedsEnrich, valuesFromCard, type EnrichPatch } from "@/lib/enrich";
 import { moveDestinationLabel } from "@/lib/pipeline-move";
-import { errorText } from "@/lib/error-text";
 
 const EXTRA_COLUMNS = [
   ["role", "Role"],
@@ -709,7 +708,7 @@ function NextStepBulk({
       setNextStep("");
       setNextStepDate("");
     } catch (cause) {
-      setError(errorText(cause, "Could not update the next step"));
+      setError(cause instanceof Error ? cause.message : "Could not update the next step");
     } finally {
       setBusy(false);
     }

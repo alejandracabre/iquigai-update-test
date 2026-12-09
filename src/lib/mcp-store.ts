@@ -4,14 +4,12 @@ import { acceptSuggestion as acceptInboxSuggestion } from "@/app/actions/suggest
 import { INTERVIEW_ROUND_TYPES } from "@/lib/constants";
 import { loadGeneralSettings } from "@/lib/general-settings";
 import { loadPipelineSettings, payloadUsesFractional } from "@/lib/pipeline-settings";
-import { assertLocalWriteAllowed, backgroundWrite } from "@/lib/database-host";
+import { assertLocalWriteAllowed } from "@/lib/database-host";
 import { torontoNoon, torontoTodayInput } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { loadDue } from "@/lib/due";
 import { saveGmailDraft } from "@/lib/gmail-sync";
-import { currentMcpActorName, noteMcpAppDraft, noteMcpDraft, noteMcpPerson, noteMcpSuggestion, trackMcpWrite, undoLastChange, type PersonBefore } from "@/lib/mcp-activity";
-import { fullName, linkedInProfileUrl, relationshipOf, splitPersonName } from "@/lib/people";
-import { getPerson, linkPerson, listPeople } from "@/lib/people-store";
+import { noteMcpContact, noteMcpDraft, noteMcpSuggestion, trackMcpWrite, undoLastChange } from "@/lib/mcp-activity";
 import { closeJourney, completeJourneyStep, focusJourneyStep, loadJourneyView } from "@/lib/journey-store";
 import { loadLeadRules } from "@/lib/lead-rules-store";
 import { parseAliases } from "@/lib/aliases";
@@ -26,15 +24,8 @@ import {
   TOKEN_TTL_SECONDS,
 } from "@/lib/mcp-auth";
 import { planCreateRecord, type CreateCard } from "@/lib/mcp-create";
-import { enrichmentView, enrichUpdates, missingEnrichFields, type EnrichColumn } from "@/lib/mcp-fill";
-import { cardView, resolveCompanyId, updateCard } from "@/lib/company-store";
-import { addContactPatch, companyOnLink, planContactUpdate, type CompanyRef } from "@/lib/contact-fixes";
-import { suggestRole } from "@/lib/contact-roles";
-import { readAnswers, readList } from "@/lib/lead-score-panel";
-import { writeLeadScore } from "@/lib/lead-score-store";
-import { jobDescriptionText } from "@/lib/match";
-import { KIND_TO_TYPE, SAVE_DRAFT_KINDS, type SaveDraftKind } from "@/lib/draft-types";
-import { CONTACT_STATUSES, instructionsText, toolModes, WRITE_TOOLS, type McpAccess, type McpDeps, type UpdateContactInput } from "@/lib/mcp-tools";
+import { DRAFT_KINDS, enrichmentView, enrichUpdates, mergeDrafts, missingEnrichFields, type EnrichColumn } from "@/lib/mcp-fill";
+import { CONTACT_STATUSES, instructionsText, toolModes, WRITE_TOOLS, type McpAccess, type McpDeps } from "@/lib/mcp-tools";
 import { fractionalKpis, jobKpis, type MetricRecord } from "@/lib/metrics";
 import type { CloseOutcome } from "@/lib/card-journey";
 
@@ -44,22 +35,22 @@ const CARD_SELECT = {
   stage: true,
   step: true,
   name: true,
-  companyId: true,
-  org: true,
+  company: true,
   role: true,
   nextStep: true,
   nextStepDate: true,
   lastTouchDate: true,
   link: true,
+  website: true,
+  companyLinkedin: true,
+  description: true,
+  employees: true,
+  hq: true,
+  fundingRound: true,
+  remotePolicy: true,
   notes: true,
   leadScore: true,
   leadVerdict: true,
-  leadReasons: true,
-  leadScoredAt: true,
-  leadScoredBy: true,
-  leadScorePipeline: true,
-  leadQuestions: true,
-  leadAnswers: true,
   disqualifiedAt: true,
 } as const;
 
@@ -73,9 +64,6 @@ export async function mcpDependencies(): Promise<McpDeps> {
     getMetrics,
     getLeadPreferences: async () => loadLeadRules(),
     getAntiCv,
-    searchPeople: searchPeopleTool,
-    getPerson: getPersonTool,
-    linkPersonToCard: linkPersonToCardTool,
     instructions: async () => {
       const [general, settings] = await Promise.all([loadGeneralSettings(), loadPipelineSettings()]);
       return instructionsText(general.name, settings.fractional, general.ownerName, settings.job, settings.secondEnabled);
@@ -95,7 +83,6 @@ export async function mcpDependencies(): Promise<McpDeps> {
     acceptSuggestion,
     addContact,
     updateContactStatus,
-    updateContact,
     enrichRecord,
     saveDraft,
     setLeadScore,
@@ -110,7 +97,7 @@ export async function connectionForToken(token: string): Promise<{ id: string; n
 }
 
 export async function markConnectionUsed(id: string): Promise<void> {
-  await backgroundWrite(() => db.mcpConnection.update({ where: { id }, data: { lastUsedAt: new Date() } })).catch(() => undefined);
+  await db.mcpConnection.update({ where: { id }, data: { lastUsedAt: new Date() } }).catch(() => undefined);
 }
 
 export async function listMcpConnections() {
@@ -235,8 +222,7 @@ async function searchRecords(query: string, pipeline: string | null) {
       ...(pipeline === "job" || pipeline === "fractional" ? { pipeline } : {}),
       ...(!settings.secondEnabled && pipeline !== "job" ? { pipeline: { not: "fractional" } } : {}),
       OR: [
-        { org: { name: { contains: query, mode: "insensitive" } } },
-        { org: { aliases: { contains: query, mode: "insensitive" } } },
+        { company: { contains: query, mode: "insensitive" } },
         { name: { contains: query, mode: "insensitive" } },
         { role: { contains: query, mode: "insensitive" } },
       ],
@@ -245,16 +231,15 @@ async function searchRecords(query: string, pipeline: string | null) {
     orderBy: { updatedAt: "desc" },
     take: 20,
   });
-  return rows.map((row) => publicCard(cardView(row), settings));
+  return rows.map((row) => publicCard(row, settings));
 }
 
 async function getRecord(id: string) {
   const [row, settings] = await Promise.all([
-    db.record.findUnique({ where: { id }, select: CARD_SELECT }).then((found) => (found ? cardView(found) : null)),
+    db.record.findUnique({ where: { id }, select: CARD_SELECT }),
     loadPipelineSettings(),
   ]);
   if (!row) throw new Error("Record not found");
-  const sharedBy = await db.record.count({ where: { companyId: row.companyId } });
   if (!settings.secondEnabled && row.pipeline === "fractional") throw new Error("Record not found");
   const journey = await loadJourneyView(id).catch(() => null);
   const touches = await db.touch.findMany({
@@ -266,19 +251,8 @@ async function getRecord(id: string) {
   return {
     ...publicCard(row, settings),
     ...enrichmentView(row),
-    companyInfo: companyInfo(row, sharedBy),
     steps: journey?.steps.map((step) => ({ position: step.position, name: step.name, status: step.status, current: step.current })) ?? [],
     touches: touches.map((touch) => ({ date: touch.date.toISOString(), channel: touch.channel, summary: touch.summary })),
-    lead: {
-      score: row.leadScore,
-      verdict: row.leadVerdict,
-      reasons: readList(row.leadReasons),
-      openQuestions: readList(row.leadQuestions),
-      answers: readAnswers(row.leadAnswers).map((item) => ({ question: item.question, answer: item.answer })),
-      scoredAt: row.leadScoredAt?.toISOString() ?? null,
-      scoredBy: row.leadScoredBy,
-      scoredInPipeline: row.leadScorePipeline,
-    },
   };
 }
 
@@ -287,12 +261,25 @@ async function listMissingFields(pipeline: "job" | "fractional", stage: string) 
   if (!settings.secondEnabled && pipeline === "fractional") return { items: [] };
   const rows = await db.record.findMany({
     where: { pipeline, stage },
-    select: { id: true, name: true, pipeline: true, stage: true, org: true },
-    orderBy: { org: { name: "asc" } },
+    select: {
+      id: true,
+      name: true,
+      company: true,
+      pipeline: true,
+      stage: true,
+      website: true,
+      companyLinkedin: true,
+      description: true,
+      employees: true,
+      hq: true,
+      fundingRound: true,
+      remotePolicy: true,
+    },
+    orderBy: { company: "asc" },
     take: 50,
   });
   return {
-    items: rows.map(cardView).flatMap((row) => {
+    items: rows.flatMap((row) => {
       const missing = missingEnrichFields(row);
       if (!missing.length) return [];
       return [{ id: row.id, company: row.company?.trim() || row.name, pipeline: row.pipeline, stage: row.stage, missing }];
@@ -354,17 +341,18 @@ async function getMetrics() {
       closedReason: true,
       origin: true,
       name: true,
-      org: true,
+      company: true,
+      aliases: true,
       firstContactDate: true,
       lastTouchDate: true,
       createdAt: true,
       disqualifiedAt: true,
       touches: { select: { date: true, channel: true, summary: true } },
       interviewRounds: { select: { date: true, number: true, type: true } },
-      personLinks: { select: { outreachAt: true } },
+      contacts: { select: { sentAt: true } },
     },
   });
-  const metrics: MetricRecord[] = records.map(cardView).map((record) => ({
+  const metrics: MetricRecord[] = records.map((record) => ({
     id: record.id,
     pipeline: record.pipeline,
     stage: record.stage,
@@ -380,7 +368,7 @@ async function getMetrics() {
     createdAt: record.createdAt.toISOString(),
     touches: record.touches.map((touch) => ({ date: touch.date.toISOString(), channel: touch.channel, summary: touch.summary })),
     rounds: record.interviewRounds.map((round) => ({ date: round.date?.toISOString() ?? null, number: round.number, type: round.type })),
-    outreach: record.personLinks.map((link) => link.outreachAt?.toISOString()).filter((date): date is string => Boolean(date)),
+    outreach: record.contacts.map((contact) => contact.sentAt?.toISOString()).filter((date): date is string => Boolean(date)),
     disqualifiedAt: record.disqualifiedAt?.toISOString() ?? null,
   }));
   const byStage: Record<string, Record<string, number>> = { job: {}, fractional: {} };
@@ -448,9 +436,12 @@ async function createCard(input: {
     notes: input.notes,
   });
   if (input.website || input.linkedin) {
-    await updateCard(record.id, {
-      ...(input.website ? { website: input.website } : {}),
-      ...(input.linkedin ? { companyLinkedin: input.linkedin } : {}),
+    await db.record.update({
+      where: { id: record.id },
+      data: {
+        ...(input.website ? { website: input.website } : {}),
+        ...(input.linkedin ? { companyLinkedin: input.linkedin } : {}),
+      },
     });
   }
   if (input.role && input.link) await saveRole({ id: record.id, title: input.role, url: input.link });
@@ -466,8 +457,8 @@ async function saveRole(input: { id: string; title: string; url: string }) {
   assertLocalWriteAllowed();
   const record = await db.record.findUnique({
     where: { id: input.id },
-    select: { id: true, org: true, name: true, role: true, jobPostUrl: true, link: true },
-  }).then((found) => (found ? cardView(found) : null));
+    select: { id: true, company: true, name: true, role: true, jobPostUrl: true, link: true },
+  });
   if (!record) throw new Error("Record not found");
   await db.jobDescription.upsert({
     where: { recordId_url: { recordId: record.id, url: input.url } },
@@ -482,12 +473,15 @@ async function saveRole(input: { id: string; title: string; url: string }) {
     update: { title: input.title, picked: true },
   });
   const count = await db.jobDescription.count({ where: { recordId: record.id } });
-  await updateCard(record.id, {
-    openPmRoles: count,
-    openRoles: String(count),
-    role: record.role || input.title,
-    jobPostUrl: record.jobPostUrl || input.url,
-    link: record.link || input.url,
+  await db.record.update({
+    where: { id: record.id },
+    data: {
+      openPmRoles: count,
+      openRoles: String(count),
+      role: record.role || input.title,
+      jobPostUrl: record.jobPostUrl || input.url,
+      link: record.link || input.url,
+    },
   });
   return { id: record.id, title: input.title, url: input.url };
 }
@@ -500,24 +494,13 @@ async function saveMatchScore(input: { id: string; score: number; reasons: strin
   assertLocalWriteAllowed();
   const record = await db.record.findUnique({
     where: { id: input.id },
-    select: { id: true, org: true, name: true, role: true, jobPostUrl: true, jobText: true, jobDescriptions: { select: { url: true, rawText: true } } },
-  }).then((found) => (found ? cardView(found) : null));
+    select: { id: true, company: true, name: true, role: true, jobPostUrl: true },
+  });
   if (!record) throw new Error("Record not found");
   const reasons = JSON.stringify(input.reasons);
-  // Keep the CV date and description key so the card shows "Out of date"
-  // when either changes later.
-  const cv = await db.masterCv.findUnique({ where: { id: 1 }, select: { text: true, updatedAt: true } });
-  const jd = jobDescriptionText({ jobText: record.jobText ?? null, jobPostUrl: record.jobPostUrl ?? null, postings: record.jobDescriptions });
   await db.record.update({
     where: { id: input.id },
-    data: {
-      matchRate: input.score,
-      matchReasons: reasons,
-      matchOverride: true,
-      matchedAt: new Date(),
-      matchCvAt: cv?.text.trim() ? cv.updatedAt : null,
-      matchJdKey: jd?.key ?? null,
-    },
+    data: { matchRate: input.score, matchReasons: reasons, matchOverride: true },
   });
   const posting = await db.jobDescription.findFirst({
     where: { recordId: input.id },
@@ -674,100 +657,81 @@ async function acceptSuggestion(input: { suggestionId: string }) {
 
 async function addContact(input: { recordId: string; linkedinUrl: string; name: string; position: string | null }) {
   assertLocalWriteAllowed();
-  const record = await db.record.findUnique({ where: { id: input.recordId }, select: { id: true, companyId: true, org: true } }).then((found) => (found ? cardView(found) : null));
+  const record = await db.record.findUnique({ where: { id: input.recordId }, select: { id: true, company: true } });
   if (!record) throw new Error("That card was not found.");
-  const url = linkedInProfileUrl(input.linkedinUrl);
+  const url = linkedInProfile(input.linkedinUrl);
+  const { firstName, lastName } = splitName(input.name);
   return trackMcpWrite("add_contact", `Add ${input.name}`, input.recordId, async () => {
-    const existing = await db.person.findUnique({ where: { linkedinUrl: url } });
-    const person =
-      existing ??
-      (await db.person.create({
-        data: {
-          ...splitPersonName(input.name),
-          linkedinUrl: url,
-          title: input.position,
-          company: record.company,
-          companyId: record.companyId,
-          status: "Invite sent",
-          source: "ai",
-        },
-      }));
+    const existing = await db.contact.findUnique({ where: { linkedinUrl: url } });
     if (existing) {
-      // Fill a name that is a URL or handle and an empty title. A real name
-      // or title is kept. A contact with no company takes the card's.
-      const patch = {
-        ...addContactPatch(existing, { name: input.name, position: input.position }),
-        ...(companyOnLink(existing, { companyId: record.companyId, companyName: record.company }) ?? {}),
-        status: existing.status === "Not contacted" ? "Invite sent" : existing.status,
-      };
-      await db.person.update({ where: { id: existing.id }, data: patch });
+      noteMcpContact({
+        id: existing.id,
+        created: false,
+        recordId: existing.recordId,
+        firstName: existing.firstName,
+        lastName: existing.lastName,
+        position: existing.position,
+        connectionStatus: existing.connectionStatus,
+        sentAt: existing.sentAt?.toISOString() ?? null,
+      });
+      await db.contact.update({
+        where: { id: existing.id },
+        data: { recordId: input.recordId, firstName, lastName, position: input.position ?? existing.position, company: record.company },
+      });
+      return { id: input.recordId, contactId: existing.id, linkedinUrl: url };
     }
-    const link = await db.personLink.findUnique({ where: { personId_recordId: { personId: person.id, recordId: input.recordId } } });
-    const created =
-      link ??
-      (await db.personLink.create({
-        data: { personId: person.id, recordId: input.recordId, outreachAt: new Date(), role: suggestRole(existing?.title?.trim() || input.position) },
-      }));
-    noteMcpPerson({
-      personId: person.id,
-      created: !existing,
-      linkId: created.id,
-      linkCreated: !link,
-      status: existing?.status ?? null,
-      title: existing?.title ?? null,
-      before: existing ? personBefore(existing) : undefined,
+    const created = await db.contact.create({
+      data: {
+        firstName,
+        lastName,
+        linkedinUrl: url,
+        position: input.position,
+        connectionStatus: "Invite sent",
+        sentAt: new Date(),
+        recordId: input.recordId,
+        company: record.company,
+      },
     });
-    const status = existing && existing.status !== "Not contacted" ? existing.status : "Invite sent";
-    return { id: input.recordId, contactId: person.id, personId: person.id, linkedinUrl: url, status };
+    noteMcpContact({
+      id: created.id,
+      created: true,
+      recordId: input.recordId,
+      firstName,
+      lastName,
+      position: input.position,
+      connectionStatus: "Invite sent",
+      sentAt: created.sentAt?.toISOString() ?? null,
+    });
+    return { id: input.recordId, contactId: created.id, linkedinUrl: url, status: "Invite sent" };
   });
 }
 
 async function updateContactStatus(input: { contactId: string; status: (typeof CONTACT_STATUSES)[number] }) {
   assertLocalWriteAllowed();
-  const person = await db.person.findUnique({ where: { id: input.contactId }, include: { links: { select: { recordId: true }, take: 1 } } });
-  if (!person) throw new Error("That person was not found.");
-  const recordId = person.links[0]?.recordId ?? null;
-  return trackMcpWrite("update_contact_status", `Set ${fullName(person)} to ${input.status}`, recordId, async () => {
-    noteMcpPerson({ personId: person.id, created: false, linkId: null, linkCreated: false, status: person.status, title: person.title });
-    await db.person.update({ where: { id: person.id }, data: { status: input.status } });
-    return { id: recordId, contactId: person.id, personId: person.id, status: input.status };
+  if (!(CONTACT_STATUSES as readonly string[]).includes(input.status)) throw new Error("Choose Invite sent, Accepted, Replied, or No answer.");
+  const contact = await db.contact.findUnique({ where: { id: input.contactId } });
+  if (!contact) throw new Error("That contact was not found.");
+  if (!contact.recordId) throw new Error("That contact is not on a card.");
+  return trackMcpWrite("update_contact_status", `Set the contact to ${input.status}`, contact.recordId, async () => {
+    noteMcpContact({
+      id: contact.id,
+      created: false,
+      recordId: contact.recordId,
+      firstName: contact.firstName,
+      lastName: contact.lastName,
+      position: contact.position,
+      connectionStatus: contact.connectionStatus,
+      sentAt: contact.sentAt?.toISOString() ?? null,
+    });
+    await db.contact.update({
+      where: { id: contact.id },
+      data: {
+        connectionStatus: input.status,
+        sentAt: input.status === "Invite sent" && !contact.sentAt ? new Date() : contact.sentAt,
+      },
+    });
+    return { id: contact.recordId, contactId: contact.id, status: input.status };
   });
-}
-
-// update_contact: change name, title, company, email or relationship. Undo
-// puts every field back.
-async function updateContact(input: UpdateContactInput) {
-  assertLocalWriteAllowed();
-  const person = await db.person.findUnique({ where: { id: input.contactId }, include: { links: { select: { recordId: true }, take: 1 } } });
-  if (!person) throw new Error("That contact was not found.");
-  let company: CompanyRef | null = null;
-  if (input.companyId) {
-    company = await db.company.findUnique({ where: { id: input.companyId }, select: { id: true, name: true } });
-    if (!company) throw new Error("That company was not found.");
-  }
-  const recordId = person.links[0]?.recordId ?? null;
-  return trackMcpWrite("update_contact", `Edit ${fullName(person)}`, recordId, async () => {
-    if (!company && input.company) {
-      const id = await resolveCompanyId({ name: input.company });
-      company = await db.company.findUnique({ where: { id }, select: { id: true, name: true } });
-    }
-    const { patch, changes } = planContactUpdate(person, { ...input, company });
-    noteMcpPerson({ personId: person.id, created: false, linkId: null, linkCreated: false, status: person.status, title: person.title, before: personBefore(person) });
-    if (changes.length) await db.person.update({ where: { id: person.id }, data: patch });
-    return { id: recordId, contactId: person.id, personId: person.id, changed: changes, unchanged: changes.length === 0 };
-  });
-}
-
-function personBefore(person: PersonBefore): PersonBefore {
-  return {
-    firstName: person.firstName,
-    lastName: person.lastName,
-    title: person.title,
-    company: person.company,
-    companyId: person.companyId,
-    email: person.email,
-    relationship: person.relationship,
-  };
 }
 
 function suggestionInput(suggestion: { id: string; kind: string; sourceSubject: string | null }, payload: Record<string, unknown>) {
@@ -807,85 +771,52 @@ function payloadText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-async function searchPeopleTool(input: { query: string; relationship: string | null; pipeline: string | null }) {
-  const rows = await listPeople({ query: input.query, relationship: input.relationship ?? undefined, pipeline: input.pipeline ?? undefined });
-  return rows.slice(0, 50).map((row) => ({
-    id: row.id,
-    name: row.name,
-    title: row.title,
-    company: row.company,
-    relationship: row.relationship,
-    status: row.status,
-    email: row.email,
-    linkedinUrl: row.linkedinUrl,
-    lastTouch: row.lastTouch,
-    nextStep: row.nextStep,
-    cards: row.cards,
-  }));
+function splitName(name: string): { firstName: string; lastName: string } {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return { firstName: "Contact", lastName: "" };
+  if (parts.length === 1) return { firstName: parts[0] ?? "Contact", lastName: "" };
+  return { firstName: parts[0] ?? "Contact", lastName: parts.slice(1).join(" ") };
 }
 
-async function getPersonTool(id: string) {
-  const person = await getPerson(id);
-  if (!person) throw new Error("That person was not found.");
-  return person;
-}
-
-async function linkPersonToCardTool(input: {
-  recordId: string;
-  personId: string | null;
-  name: string | null;
-  linkedinUrl: string | null;
-  title: string | null;
-  relationship: string | null;
-  role: string | null;
-}) {
-  assertLocalWriteAllowed();
-  const record = await db.record.findUnique({ where: { id: input.recordId }, select: { id: true, companyId: true, org: true } }).then((found) => (found ? cardView(found) : null));
-  if (!record) throw new Error("That card was not found.");
-  return trackMcpWrite("link_person_to_card", `Link ${input.name ?? "a person"} to the card`, input.recordId, async () => {
-    let personId = input.personId;
-    let created = false;
-    if (!personId) {
-      const url = input.linkedinUrl ? linkedInProfileUrl(input.linkedinUrl) : null;
-      const existing = url ? await db.person.findUnique({ where: { linkedinUrl: url }, select: { id: true } }) : null;
-      if (existing) personId = existing.id;
-      else {
-        const person = await db.person.create({
-          data: {
-            ...splitPersonName(input.name ?? ""),
-            linkedinUrl: url,
-            title: input.title,
-            company: record.company,
-            companyId: record.companyId,
-            relationship: relationshipOf(input.relationship),
-            source: "ai",
-          },
-        });
-        personId = person.id;
-        created = true;
-      }
-    }
-    const person = await db.person.findUnique({ where: { id: personId } });
-    if (!person) throw new Error("That person was not found.");
-    const link = await linkPerson({ personId, recordId: input.recordId, role: input.role });
-    noteMcpPerson({ personId, created, linkId: link.linkId, linkCreated: link.created, status: person.status, title: person.title, before: personBefore(person) });
-    return { id: input.recordId, personId, linkId: link.linkId, linked: true, name: fullName(person) };
-  });
+function linkedInProfile(value: string): string {
+  const trimmed = value.trim();
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let url: URL;
+  try {
+    url = new URL(withProtocol);
+  } catch {
+    throw new Error("That LinkedIn URL is not valid.");
+  }
+  const host = url.hostname.replace(/^www\./i, "").toLowerCase();
+  if (host !== "linkedin.com" || !url.pathname.toLowerCase().includes("/in/")) throw new Error("Use a LinkedIn profile URL.");
+  url.hash = "";
+  url.search = "";
+  if (url.pathname.endsWith("/")) url.pathname = url.pathname.slice(0, -1);
+  return url.toString();
 }
 
 async function enrichRecord(input: { id: string; fields: Record<string, string>; overwrite: boolean }) {
   assertLocalWriteAllowed();
   const record = await db.record.findUnique({
     where: { id: input.id },
-    select: { id: true, org: true },
-  }).then((found) => (found ? cardView(found) : null));
+    select: {
+      id: true,
+      website: true,
+      companyLinkedin: true,
+      employees: true,
+      remotePolicy: true,
+      hq: true,
+      fundingRound: true,
+      description: true,
+    },
+  });
   if (!record) throw new Error("That card was not found.");
   const updates = enrichUpdates(record, input.fields, input.overwrite);
   return trackMcpWrite("enrich_record", "Save company research", input.id, async () => {
     if (updates.length) {
       const data: Partial<Record<EnrichColumn, string>> = {};
       for (const update of updates) data[update.column] = update.value;
-      await updateCard(input.id, data);
+      await db.record.update({ where: { id: input.id }, data });
     }
     return { id: input.id, filled: updates.map((update) => update.column) };
   });
@@ -893,42 +824,30 @@ async function enrichRecord(input: { id: string; fields: Record<string, string>;
 
 async function saveDraft(input: { id: string; kind: string; text: string }) {
   assertLocalWriteAllowed();
-  if (!(SAVE_DRAFT_KINDS as readonly string[]).includes(input.kind)) {
-    throw new Error(`Choose one of these kinds: ${SAVE_DRAFT_KINDS.join(", ")}.`);
-  }
-  const record = await db.record.findUnique({ where: { id: input.id }, select: { id: true } });
-  if (!record) throw new Error("That card was not found. Call search_records to find its id.");
-  const kind = input.kind as SaveDraftKind;
+  if (!(DRAFT_KINDS as readonly string[]).includes(input.kind)) throw new Error("Choose first touch, follow-up, or cover letter.");
+  const record = await db.record.findUnique({ where: { id: input.id }, select: { id: true, drafts: true } });
+  if (!record) throw new Error("That card was not found.");
+  const kind = input.kind as (typeof DRAFT_KINDS)[number];
   return trackMcpWrite("save_draft", `Save the ${kind}`, input.id, async () => {
-    const draft = await db.draft.create({ data: { recordId: input.id, type: KIND_TO_TYPE[kind], text: input.text.trim(), source: "ai" } });
-    noteMcpAppDraft(draft.id);
-    return { id: input.id, kind, draftId: draft.id };
+    await db.record.update({ where: { id: input.id }, data: { drafts: mergeDrafts(record.drafts, kind, input.text) } });
+    return { id: input.id, kind };
   });
 }
 
-async function setLeadScore(input: {
-  id: string;
-  score: number;
-  verdict: "good" | "bad";
-  reasons: string[];
-  openQuestions: string[] | null;
-  answers: { question: string; answer: string }[];
-}) {
+async function setLeadScore(input: { id: string; score: number; verdict: "good" | "bad"; reasons: string[] }) {
   assertLocalWriteAllowed();
-  const record = await db.record.findUnique({ where: { id: input.id }, select: { id: true, leadQuestions: true } });
+  const record = await db.record.findUnique({ where: { id: input.id }, select: { id: true } });
   if (!record) throw new Error("That card was not found.");
   const detail = input.verdict === "bad" ? "Scored the lead as bad" : "Scored the lead as good";
   return trackMcpWrite("set_lead_score", detail, input.id, async () => {
-    const at = new Date().toISOString();
-    await writeLeadScore(input.id, {
-      score: input.score,
-      verdict: input.verdict,
-      reasons: input.reasons,
-      confidence: "stated",
-      // Without open_questions the saved ones stay.
-      questions: input.openQuestions ?? readList(record.leadQuestions),
-      answers: input.answers.map((item) => ({ ...item, at })),
-      by: currentMcpActorName() || "your AI",
+    await db.record.update({
+      where: { id: input.id },
+      data: {
+        leadScore: input.score,
+        leadVerdict: input.verdict,
+        leadReasons: JSON.stringify(input.reasons),
+        leadConfidence: "stated",
+      },
     });
     return { id: input.id, score: input.score, verdict: input.verdict };
   });
@@ -939,14 +858,17 @@ async function createCards(): Promise<CreateCard[]> {
     select: {
       id: true,
       name: true,
-      org: true,
+      company: true,
+      website: true,
+      companyLinkedin: true,
+      aliases: true,
       stage: true,
       closedReason: true,
       disqualifiedAt: true,
       stageEnteredAt: true,
     },
   });
-  return rows.map(cardView).map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
     name: row.name,
     company: row.company,
@@ -1024,26 +946,4 @@ function parseStringList(value: string): string[] {
   } catch {
     return [];
   }
-}
-
-// The card's company as an object. get_record keeps the flat fields too.
-function companyInfo(
-  row: { companyId: string; company: string; aliases: string; website: string | null; companyLinkedin: string | null; description: string | null; hq: string | null; employees: string | null; fundingRound: string | null; fundingAmount: string | null; investors: string | null; remotePolicy: string | null },
-  sharedBy: number,
-) {
-  return {
-    id: row.companyId,
-    name: row.company,
-    aliases: parseAliases(row.aliases),
-    sharedByCards: sharedBy,
-    website: row.website,
-    linkedin: row.companyLinkedin,
-    description: row.description,
-    hq: row.hq,
-    employees: row.employees,
-    fundingRound: row.fundingRound,
-    fundingAmount: row.fundingAmount,
-    investors: row.investors,
-    remotePolicy: row.remotePolicy,
-  };
 }

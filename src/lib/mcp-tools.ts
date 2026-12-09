@@ -1,10 +1,7 @@
 import { CLOSE_OUTCOMES } from "@/lib/card-journey";
 import { INTERVIEW_ROUND_TYPES, STAGES, TOUCH_CHANNELS, type Pipeline } from "@/lib/constants";
-import { PREVIEW_READ_ONLY, previewReadOnly } from "@/lib/database-host";
 import { scrubMcpResult } from "@/lib/mcp-auth";
-import { ENRICH_INPUTS } from "@/lib/mcp-fill";
-import { SAVE_DRAFT_KINDS } from "@/lib/draft-types";
-import { PERSON_STATUSES, RELATIONSHIPS, personStatus } from "@/lib/people";
+import { DRAFT_KINDS, ENRICH_INPUTS } from "@/lib/mcp-fill";
 
 export const READ_TOOLS = [
   "search_records",
@@ -15,8 +12,6 @@ export const READ_TOOLS = [
   "get_metrics",
   "get_lead_preferences",
   "get_anti_cv",
-  "search_people",
-  "get_person",
 ] as const;
 
 export const WRITE_TOOLS = [
@@ -37,8 +32,6 @@ export const WRITE_TOOLS = [
   "enrich_record",
   "save_draft",
   "set_lead_score",
-  "link_person_to_card",
-  "update_contact",
 ] as const;
 
 export const MCP_TOOL_NAMES = [...READ_TOOLS, ...WRITE_TOOLS] as const;
@@ -56,7 +49,7 @@ export const ALLOWED_WRITE_TOOLS = [
   "set_lead_score",
 ] as const;
 
-export const CONTACT_STATUSES = PERSON_STATUSES;
+export const CONTACT_STATUSES = ["Invite sent", "Accepted", "Replied", "No answer"] as const;
 
 export const WRITE_TOOL_LABELS: Record<(typeof WRITE_TOOLS)[number], string> = {
   log_touch: "Log a touch",
@@ -76,8 +69,6 @@ export const WRITE_TOOL_LABELS: Record<(typeof WRITE_TOOLS)[number], string> = {
   enrich_record: "Save company research",
   save_draft: "Save a draft",
   set_lead_score: "Set the lead score",
-  link_person_to_card: "Link a person to a card",
-  update_contact: "Edit a contact",
 };
 
 export type ToolMode = "allow" | "ask";
@@ -105,16 +96,6 @@ export function toolModes(stored: string | null | undefined): Record<(typeof WRI
   }
   return modes;
 }
-export type UpdateContactInput = {
-  contactId: string;
-  name: string | null;
-  title: string | null;
-  companyId: string | null;
-  company: string | null;
-  email: string | null;
-  relationship: string | null;
-};
-
 export type ToolResult = { isError: boolean; data: unknown };
 
 const READ_ONLY = "This connection is read only. Switch it to Read and write in Settings > AI connections.";
@@ -128,17 +109,6 @@ export type McpDeps = {
   getMetrics(): Promise<unknown>;
   getLeadPreferences(): Promise<unknown>;
   getAntiCv(): Promise<unknown>;
-  searchPeople(input: { query: string; relationship: string | null; pipeline: string | null }): Promise<unknown>;
-  getPerson(id: string): Promise<unknown>;
-  linkPersonToCard(input: {
-    recordId: string;
-    personId: string | null;
-    name: string | null;
-    linkedinUrl: string | null;
-    title: string | null;
-    relationship: string | null;
-    role: string | null;
-  }): Promise<unknown>;
   instructions(): Promise<string>;
   createRecord(input: {
     pipeline: Pipeline;
@@ -164,17 +134,9 @@ export type McpDeps = {
   acceptSuggestion(input: { suggestionId: string }): Promise<unknown>;
   addContact(input: { recordId: string; linkedinUrl: string; name: string; position: string | null }): Promise<unknown>;
   updateContactStatus(input: { contactId: string; status: (typeof CONTACT_STATUSES)[number] }): Promise<unknown>;
-  updateContact(input: UpdateContactInput): Promise<unknown>;
   enrichRecord(input: { id: string; fields: Record<string, string>; overwrite: boolean }): Promise<unknown>;
   saveDraft(input: { id: string; kind: string; text: string }): Promise<unknown>;
-  setLeadScore(input: {
-    id: string;
-    score: number;
-    verdict: "good" | "bad";
-    reasons: string[];
-    openQuestions: string[] | null;
-    answers: { question: string; answer: string }[];
-  }): Promise<unknown>;
+  setLeadScore(input: { id: string; score: number; verdict: "good" | "bad"; reasons: string[] }): Promise<unknown>;
   pipelineSettings(): Promise<{ job: string; fractional: string; secondEnabled: boolean }>;
 };
 
@@ -236,27 +198,8 @@ export const MCP_TOOLS: ToolSpec[] = [
   },
   {
     name: "get_anti_cv",
-    description: "Returns the Master CV from Settings: the complete CV with must-haves and deal breakers. Read only.",
+    description: "Read the Anti CV. Today this is the Master CV. Read only.",
     inputSchema: objectSchema({}, []),
-    write: false,
-  },
-  {
-    name: "search_people",
-    description: "Find contacts by name, title, company, or email. Filter by relationship and pipeline. Returns linked cards, status, and last touch. Read only.",
-    inputSchema: objectSchema(
-      {
-        query: optionalString,
-        relationship: { type: "string", enum: [...RELATIONSHIPS, "all"] },
-        pipeline: { type: "string", enum: ["job", "fractional", "all"] },
-      },
-      [],
-    ),
-    write: false,
-  },
-  {
-    name: "get_person",
-    description: "Read one contact: details, notes, company, every linked card, and their touch history. Read only.",
-    inputSchema: objectSchema({ person_id: stringProp }, ["person_id"]),
     write: false,
   },
   {
@@ -390,7 +333,7 @@ export const MCP_TOOLS: ToolSpec[] = [
   },
   {
     name: "add_contact",
-    description: "Add a contact from LinkedIn and link them to a card. A contact already saved keeps their other cards. Needs Read and write.",
+    description: "Add or link a LinkedIn contact on a card. Needs Read and write.",
     inputSchema: objectSchema(
       { record_id: stringProp, linkedin_url: stringProp, name: stringProp, position: optionalString },
       ["record_id", "linkedin_url", "name"],
@@ -399,44 +342,10 @@ export const MCP_TOOLS: ToolSpec[] = [
   },
   {
     name: "update_contact_status",
-    description: "Set a contact's status: Not contacted, Invite sent, Connected, Replied, or No answer. contact_id is the contact (person) id. Needs Read and write.",
+    description: "Set a contact to Invite sent, Accepted, Replied, or No answer. Needs Read and write.",
     inputSchema: objectSchema(
       { contact_id: stringProp, status: { type: "string", enum: [...CONTACT_STATUSES] } },
       ["contact_id", "status"],
-    ),
-    write: true,
-  },
-  {
-    name: "link_person_to_card",
-    description: "Link a contact to a card, with their role there. Send person_id for someone saved, or name (and linkedin_url) to add someone new. One contact can be on many cards. Needs Read and write.",
-    inputSchema: objectSchema(
-      {
-        record_id: stringProp,
-        person_id: optionalString,
-        name: optionalString,
-        linkedin_url: optionalString,
-        title: optionalString,
-        relationship: { type: "string", enum: [...RELATIONSHIPS] },
-        role: optionalString,
-      },
-      ["record_id"],
-    ),
-    write: true,
-  },
-  {
-    name: "update_contact",
-    description: "Change a contact's name, title, company, email or relationship. contact_id is the contact (person) id. Send company_id for a company already saved, or company with a name. Send only the fields to change. Returns what changed. Needs Read and write.",
-    inputSchema: objectSchema(
-      {
-        contact_id: stringProp,
-        name: optionalString,
-        title: optionalString,
-        company_id: optionalString,
-        company: optionalString,
-        email: optionalString,
-        relationship: { type: "string", enum: [...RELATIONSHIPS] },
-      },
-      ["contact_id"],
     ),
     write: true,
   },
@@ -459,28 +368,22 @@ export const MCP_TOOLS: ToolSpec[] = [
   },
   {
     name: "save_draft",
-    description: "Store a draft on the card: first touch, follow-up, cover letter, cv, proposal, linkedin message, or thank you. Does not send it. Needs Read and write.",
+    description: "Store a first touch, follow-up, or cover letter on the card. Does not send it. Needs Read and write.",
     inputSchema: objectSchema(
-      { record_id: stringProp, kind: { type: "string", enum: [...SAVE_DRAFT_KINDS] }, text: stringProp },
+      { record_id: stringProp, kind: { type: "string", enum: [...DRAFT_KINDS] }, text: stringProp },
       ["record_id", "kind", "text"],
     ),
     write: true,
   },
   {
     name: "set_lead_score",
-    description:
-      "Save a lead score, a good or bad verdict, and the reasons. Optional: open_questions (what is still unknown) and answers (my answers to your questions, saved as facts on the card). Needs Read and write.",
+    description: "Save a lead score, a good or bad verdict, and the reasons. Needs Read and write.",
     inputSchema: objectSchema(
       {
         record_id: stringProp,
         score: { type: "integer", minimum: 0, maximum: 100 },
         verdict: { type: "string", enum: ["good", "bad"] },
         reasons: { type: "array", items: stringProp },
-        open_questions: { type: "array", items: stringProp },
-        answers: {
-          type: "array",
-          items: { type: "object", properties: { question: stringProp, answer: stringProp }, required: ["question", "answer"] },
-        },
       },
       ["record_id", "score", "verdict", "reasons"],
     ),
@@ -488,7 +391,7 @@ export const MCP_TOOLS: ToolSpec[] = [
   },
 ];
 
-export const TOOLS_VERSION = 14;
+export const TOOLS_VERSION = 10;
 
 export function publishedTools(names: { job: string; fractional: string; secondEnabled: boolean }) {
   const sentence = names.secondEnabled
@@ -510,17 +413,6 @@ for (const tool of MCP_TOOLS) {
   tool.inputSchema = { ...tool.inputSchema, properties };
 }
 
-export const MCP_SERVER_NAME = "Iquigai CRM";
-
-// The first line of the instructions. The server is always called Iquigai CRM;
-// the CRM name and owner come from Settings > General.
-export function mcpIntro(crmName: string, ownerName = ""): string {
-  const name = crmName.trim();
-  const owner = ownerName.trim() === "the user" ? "" : ownerName.trim();
-  if (!name || name === MCP_SERVER_NAME) return `${MCP_SERVER_NAME}.`;
-  return `${MCP_SERVER_NAME}: ${name}, ${owner ? `${owner}'s` : "a"} personal CRM.`;
-}
-
 export function instructionsText(
   name: string,
   fractionalLabel: string,
@@ -533,22 +425,19 @@ export function instructionsText(
   const stages = [`${jobLabel} stages: ${job}.`];
   if (secondEnabled) stages.push(`${fractionalLabel} stages: ${fractional}.`);
   return [
-    mcpIntro(name, ownerName),
     `tools_version ${TOOLS_VERSION}.`,
-    "Write in short plain sentences. Do not use an em dash.",
+    `${name} is a personal CRM. Write in short plain sentences. Do not use an em dash.`,
     "Never send email, never add calendar guests, and never delete a card.",
     ...stages,
     `The journey step Decide is where ${jobLabel} closes. Tick earlier steps done before closing there.`,
-    "Read the Master CV with get_anti_cv before matching, drafting, or tailoring. The Master CV is the source of truth. Do not invent facts. Missing facts stay as [confirm: ...].",
-    "Never attach or paste the Master CV into an application. Use it only to tailor.",
+    "Read the Anti CV with get_anti_cv before matching, drafting, or tailoring. The Anti CV is the source of truth. Do not invent facts. Missing facts stay as [confirm: ...].",
     "A new connection is read only. Ask before any write, and only write after Settings > AI connections is set to Read and write.",
     "Once writes are on, log_touch, set_next_step, give_lead_feedback, set_match_score, add_contact, update_contact_status, enrich_record, save_draft, set_lead_score, and undo_last_change run immediately. undo_last_change never asks.",
-    `create_record, add_role, update_stage, update_journey, create_gmail_draft, add_interview_round, accept_suggestion, link_person_to_card, and update_contact ask first. The reply names the change. Call the same tool again with confirmed set to true only after ${ownerName} says yes.`,
+    `create_record, add_role, update_stage, update_journey, create_gmail_draft, add_interview_round, and accept_suggestion ask first. The reply names the change. Call the same tool again with confirmed set to true only after ${ownerName} says yes.`,
     "Ticking a journey step done moves the card forward when that step maps to a later stage. It never moves the card backward, and it does not change Discarded, Lost, Closed, or Offer. Moving a card to a stage ticks the earlier steps up to that stage.",
     "create_gmail_draft saves a Gmail draft and never sends it. add_interview_round creates the round and a calendar event with no guests.",
     "Before enrich_record, call list_missing_fields or get_record. Research only the fields named in missing. Do not look up a field that already has a value. description on the card is what_they_do on enrich_record. enrich_record fills empty fields unless overwrite is true.",
-    "Contacts are separate from cards. One contact can be linked to many cards, and belongs to a company. Cards at the same company share its company fields, so enrich_record changes them for every card at that company. Use search_people and get_person to read contacts. add_contact adds a contact from LinkedIn and links them to a card. When that LinkedIn URL is saved with a name that is a URL or handle, add_contact fills in the real name, and an empty title. update_contact changes a contact's name, title, company, email or relationship. update_contact_status and update_contact take the person id.",
-    "save_draft stores a draft on the card (first touch, follow-up, cover letter, cv, proposal, linkedin message, or thank you) and does not send it. set_lead_score saves the score, verdict, and reasons, plus open_questions and my answers when you have them. To improve a lead score, ask me 1 to 3 short questions one at a time, show the new score next to the old one, and call set_lead_score only after I say save. get_record returns the lead score reasons, open questions, and answers.",
+    "save_draft stores a first touch, follow-up, or cover letter on the card and does not send it. set_lead_score saves the score, verdict, and reasons.",
     "claude.ai keeps this tool list from the moment you connect. Disconnect the connector and connect it again when tools_version changes.",
   ].join(" ");
 }
@@ -563,7 +452,6 @@ export async function callTool(
   const tool = MCP_TOOLS.find((item) => item.name === name);
   if (!tool) return { isError: true, data: { error: "Unknown tool." } };
   if (tool.write && access !== "write") return { isError: true, data: { error: READ_ONLY } };
-  if (tool.write && previewReadOnly()) return { isError: true, data: { error: PREVIEW_READ_ONLY } };
   const record = asRecord(args);
   const mode = tool.write && tool.name !== "undo_last_change" ? toolModes(toolAccess)[tool.name as (typeof WRITE_TOOLS)[number]] : "allow";
   if (tool.write && mode === "ask" && !optionalBoolean(record, "confirmed")) {
@@ -605,30 +493,6 @@ async function runTool(name: (typeof MCP_TOOL_NAMES)[number], args: Record<strin
   if (name === "get_metrics") return deps.getMetrics();
   if (name === "get_lead_preferences") return deps.getLeadPreferences();
   if (name === "get_anti_cv") return deps.getAntiCv();
-  if (name === "search_people") {
-    const relationship = optionalText(args, "relationship");
-    const pipeline = optionalText(args, "pipeline");
-    return deps.searchPeople({
-      query: optionalText(args, "query") ?? "",
-      relationship: relationship && relationship !== "all" ? relationship : null,
-      pipeline: pipeline && pipeline !== "all" ? pipeline : null,
-    });
-  }
-  if (name === "get_person") return deps.getPerson(requiredText(args, "person_id"));
-  if (name === "link_person_to_card") {
-    const personId = optionalText(args, "person_id");
-    const personName = optionalText(args, "name");
-    if (!personId && !personName) throw new Error("Send person_id, or name for someone new.");
-    return deps.linkPersonToCard({
-      recordId: requiredText(args, "record_id"),
-      personId,
-      name: personName,
-      linkedinUrl: optionalText(args, "linkedin_url"),
-      title: optionalText(args, "title"),
-      relationship: optionalText(args, "relationship"),
-      role: optionalText(args, "role"),
-    });
-  }
   if (name === "create_record") {
     const pipeline = requiredText(args, "pipeline");
     if (pipeline !== "job" && pipeline !== "fractional") throw new Error("Choose job or fractional.");
@@ -740,27 +604,10 @@ async function runTool(name: (typeof MCP_TOOL_NAMES)[number], args: Record<strin
     });
   }
   if (name === "update_contact_status") {
-    const status = personStatus(requiredText(args, "status"));
-    if (!status) throw new Error("Choose Not contacted, Invite sent, Connected, Replied, or No answer.");
-    return deps.updateContactStatus({ contactId: requiredText(args, "contact_id"), status });
-  }
-  if (name === "update_contact") {
-    const input: UpdateContactInput = {
+    return deps.updateContactStatus({
       contactId: requiredText(args, "contact_id"),
-      name: optionalText(args, "name"),
-      title: optionalText(args, "title"),
-      companyId: optionalText(args, "company_id"),
-      company: optionalText(args, "company"),
-      email: optionalText(args, "email"),
-      relationship: optionalText(args, "relationship"),
-    };
-    if (input.relationship && !(RELATIONSHIPS as readonly string[]).includes(input.relationship)) {
-      throw new Error(`Choose one of these relationships: ${RELATIONSHIPS.join(", ")}.`);
-    }
-    if (!input.name && !input.title && !input.companyId && !input.company && !input.email && !input.relationship) {
-      throw new Error("Send at least one of name, title, company_id, company, email or relationship.");
-    }
-    return deps.updateContact(input);
+      status: requiredChoice(args, "status", CONTACT_STATUSES),
+    });
   }
   if (name === "enrich_record") {
     return deps.enrichRecord({
@@ -772,7 +619,7 @@ async function runTool(name: (typeof MCP_TOOL_NAMES)[number], args: Record<strin
   if (name === "save_draft") {
     return deps.saveDraft({
       id: requiredText(args, "record_id"),
-      kind: requiredChoice(args, "kind", SAVE_DRAFT_KINDS),
+      kind: requiredChoice(args, "kind", DRAFT_KINDS),
       text: requiredText(args, "text"),
     });
   }
@@ -782,8 +629,6 @@ async function runTool(name: (typeof MCP_TOOL_NAMES)[number], args: Record<strin
       score: requiredScore(args),
       verdict: requiredChoice(args, "verdict", ["good", "bad"]),
       reasons: requiredStrings(args, "reasons"),
-      openQuestions: args.open_questions === undefined || args.open_questions === null ? null : requiredStrings(args, "open_questions"),
-      answers: answerList(args.answers),
     });
   }
   throw new Error("Unknown tool.");
@@ -831,11 +676,6 @@ export function pendingChange(name: string, args: Record<string, unknown>): stri
     const score = args.score;
     return `Set the match score to ${typeof score === "number" ? score : "a new score"}.`;
   }
-  if (name === "link_person_to_card") {
-    const who = textArg(args, "name") || "this person";
-    const role = textArg(args, "role");
-    return role ? `Link ${who} to the card as ${role}.` : `Link ${who} to the card.`;
-  }
   if (name === "create_gmail_draft") {
     const to = textArg(args, "to") || "someone";
     const subject = textArg(args, "subject");
@@ -852,10 +692,6 @@ export function pendingChange(name: string, args: Record<string, unknown>): stri
   if (name === "accept_suggestion") return "Accept the inbox suggestion.";
   if (name === "add_contact") return `Add ${textArg(args, "name") || "a contact"}.`;
   if (name === "update_contact_status") return `Set the contact to ${textArg(args, "status") || "a new status"}.`;
-  if (name === "update_contact") {
-    const changes = ["name", "title", "company", "email", "relationship"].filter((key) => textArg(args, key) || (key === "company" && textArg(args, "company_id")));
-    return changes.length ? `Change the contact's ${changes.join(", ")}.` : "Change the contact.";
-  }
   if (name === "enrich_record") return "Save company research on this card.";
   if (name === "save_draft") return `Save the ${textArg(args, "kind") || "draft"} on this card.`;
   if (name === "set_lead_score") return `Set the lead score to ${typeof args.score === "number" ? args.score : "a new score"}.`;
@@ -915,18 +751,6 @@ function requiredChoice<T extends string>(args: Record<string, unknown>, key: st
   const value = requiredText(args, key);
   if (!(choices as readonly string[]).includes(value)) throw new Error(`Choose ${choices.join(" or ")}.`);
   return value as T;
-}
-
-function answerList(value: unknown): { question: string; answer: string }[] {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) throw new Error("answers should be a list of { question, answer }.");
-  return value.map((item) => {
-    const row = (item ?? {}) as Record<string, unknown>;
-    const question = typeof row.question === "string" ? row.question.trim() : "";
-    const answer = typeof row.answer === "string" ? row.answer.trim() : "";
-    if (!question || !answer) throw new Error("Each answer needs a question and an answer.");
-    return { question, answer };
-  });
 }
 
 function requiredStrings(args: Record<string, unknown>, key: string): string[] {

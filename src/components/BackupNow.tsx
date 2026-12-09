@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { runBackupNow } from "@/app/actions/backup";
-import { errorText } from "@/lib/error-text";
 
 export function BackupNow() {
   const [pending, setPending] = useState(false);
@@ -16,7 +15,7 @@ export function BackupNow() {
       const size = saved.bytes < 1024 * 1024 ? `${Math.max(1, Math.round(saved.bytes / 1024))} KB` : `${(saved.bytes / (1024 * 1024)).toFixed(1)} MB`;
       setMessage(`Backup saved (${size}).`);
     } catch (caught) {
-      setMessage(errorText(caught, "The backup was not stored."));
+      setMessage(caught instanceof Error ? caught.message : "The backup was not stored.");
     } finally {
       setPending(false);
     }

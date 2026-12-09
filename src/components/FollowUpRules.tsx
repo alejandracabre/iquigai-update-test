@@ -7,7 +7,6 @@ import { connectionButtonClass } from "@/components/ConnectionTest";
 import { usePipelineLabels, useSecondPipeline } from "@/components/PipelineProvider";
 import { PIPELINES, STAGES, type Pipeline } from "@/lib/constants";
 import { BASED_ON, BASED_ON_LABELS, GUARD_LABELS, GUARDS, type BasedOn } from "@/lib/follow-ups";
-import { errorText } from "@/lib/error-text";
 
 export type RuleRow = {
   id: string;
@@ -99,7 +98,7 @@ function RuleEditor({ rule, onDone }: { rule: RuleRow; onDone?: () => void }) {
       setOpen(false);
       router.refresh();
     } catch (caught) {
-      setError(errorText(caught, "Couldn't save that rule."));
+      setError(caught instanceof Error ? caught.message : "Couldn't save that rule.");
     } finally {
       setPending(false);
     }

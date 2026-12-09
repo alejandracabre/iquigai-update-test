@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { AppHeader, MainNav } from "@/components/AppHeader";
 import { PhoneNav } from "@/components/PhoneNav";
+import { googleConnected } from "@/lib/google";
 import { TodayList } from "@/components/TodayList";
 import { formatDisplayDate } from "@/lib/dates";
 import { loadDue } from "@/lib/due";
@@ -20,15 +21,16 @@ export default function Today() {
 
 async function TodayPage() {
   await connection();
-  const [due, inboxCount, roles, settings] = await Promise.all([
+  const [due, connected, inboxCount, roles, settings] = await Promise.all([
     loadDue(),
+    googleConnected(),
     pendingSuggestionCount(),
     openRoleAlerts(),
     loadPipelineSettings(),
   ]);
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-4 px-4 pb-24 pt-4 md:pb-4">
-      <AppHeader current="today" inboxCount={inboxCount} />
+      <AppHeader connected={connected} />
       <MainNav current="today" inboxCount={inboxCount} />
       <RoleAlerts items={roles} />
       <TodayList

@@ -2,17 +2,13 @@ import { db } from "@/lib/db";
 import { csvTable, exclusionNote, jsonTable, scrubSecrets, storeZip } from "@/lib/zip-store";
 
 const TABLES = [
-  ["companies", () => db.company.findMany()],
   ["records", () => db.record.findMany()],
-  ["drafts", () => db.draft.findMany()],
   ["job-descriptions", () => db.jobDescription.findMany()],
   ["role-alerts", () => db.roleAlert.findMany()],
   ["process-steps", () => db.processStep.findMany()],
   ["journey-steps", () => db.journeyStep.findMany()],
   ["touches", () => db.touch.findMany()],
   ["contacts", () => db.contact.findMany()],
-  ["people", () => db.person.findMany()],
-  ["person-links", () => db.personLink.findMany()],
   ["suggestions", () => db.suggestion.findMany()],
   ["sync-state", () => db.syncState.findMany()],
   ["calendar-follow-ups", () => db.calendarFollowUp.findMany()],

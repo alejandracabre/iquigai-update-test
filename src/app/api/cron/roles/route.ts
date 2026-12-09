@@ -1,7 +1,6 @@
 import { connection } from "next/server";
 import { checkCompanyRoles } from "@/lib/roles-check";
 import { saveRoleCheck } from "@/lib/roles-store";
-import { cardView, companyJobPostUrls } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { safeEqual } from "@/lib/session";
 
@@ -16,12 +15,11 @@ export async function GET(request: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   const records = await db.record.findMany({
-    where: { pipeline: "job", stage: { in: ["Lead", "Applied"] }, org: { website: { not: null } } },
-    orderBy: { org: { rolesCheckedAt: { sort: "asc", nulls: "first" } } },
-    select: { id: true, name: true, org: true },
-    distinct: ["companyId"],
+    where: { pipeline: "job", stage: { in: ["Lead", "Applied"] }, website: { not: null } },
+    orderBy: { rolesCheckedAt: { sort: "asc", nulls: "first" } },
+    select: { id: true, name: true, company: true, website: true, jobBoardUrl: true },
     take: 40,
-  }).then((rows) => rows.map(cardView));
+  });
   let checked = 0;
   let failed = 0;
   const started = Date.now();
@@ -29,7 +27,7 @@ export async function GET(request: Request) {
     if (Date.now() - started > 240_000) break;
     const company = record.company || record.name;
     try {
-      const result = await checkCompanyRoles({ website: record.website, company, boardUrl: record.jobBoardUrl, jobPostUrls: await companyJobPostUrls(record.companyId) });
+      const result = await checkCompanyRoles({ website: record.website, company, boardUrl: record.jobBoardUrl });
       if (result.status === "error" || result.status === "needs-reading" || result.status === "no-website") {
         failed += 1;
         continue;

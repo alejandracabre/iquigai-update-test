@@ -15,7 +15,7 @@ export async function GET() {
   return new Response(Buffer.from(zip), {
     headers: {
       "content-type": "application/zip",
-      "content-disposition": `attachment; filename="iquigai-crm-${day}.zip"`,
+      "content-disposition": `attachment; filename="ale-crm-${day}.zip"`,
       "cache-control": "no-store",
     },
   });

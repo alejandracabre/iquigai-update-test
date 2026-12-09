@@ -1,11 +1,9 @@
 import { calendarEvent } from "@/lib/calendar";
 import { loadGeneralSettings } from "@/lib/general-settings";
 import { followUpEvent, interviewEvent, matchCalendarEvent, type CalendarEventView } from "@/lib/calendar-events";
-import { assertLocalWriteAllowed, assertPreviewWritable } from "@/lib/database-host";
+import { assertLocalWriteAllowed } from "@/lib/database-host";
 import { dayKey, torontoNoon } from "@/lib/dates";
-import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
-import { personEmailsByCard } from "@/lib/people-store";
 import { loadDue } from "@/lib/due";
 import { googleAccessToken } from "@/lib/google-auth";
 import { parseAliases } from "@/lib/aliases";
@@ -22,7 +20,7 @@ export async function syncInterviewRound(roundId: string): Promise<boolean> {
   if (!token) return false;
   const round = await db.interviewRound.findUnique({
     where: { id: roundId },
-    include: { record: { include: { org: true, tasks: { select: { docUrl: true }, orderBy: { date: "desc" } } } } },
+    include: { record: { include: { tasks: { select: { docUrl: true }, orderBy: { date: "desc" } } } } },
   });
   if (!round) return false;
   if (!round.date || round.status === "cancelled") {
@@ -34,7 +32,7 @@ export async function syncInterviewRound(roundId: string): Promise<boolean> {
   const step = stepForRound(round) ?? "Interview";
   const packed = calendarEvent(
     interviewEvent({
-      company: round.record.org.name || round.record.name,
+      company: round.record.company || round.record.name,
       step,
       role: round.record.role,
       interviewer: round.interviewer,
@@ -141,11 +139,13 @@ export async function importCalendarSuggestions(): Promise<number> {
       select: {
         id: true,
         name: true,
+        company: true,
+        aliases: true,
+        website: true,
         interviewRounds: { select: { date: true, status: true } },
-        org: true,
       },
-    }).then((rows) => rows.map(cardView)),
-    personEmailsByCard(),
+    }),
+    db.contact.findMany({ select: { email: true, recordId: true } }),
     db.interviewRound.findMany({ where: { calendarEventId: { not: null } }, select: { calendarEventId: true } }),
   ]);
   const ownEventIds = new Set(owned.map((round) => round.calendarEventId).filter((id): id is string => Boolean(id)));
@@ -321,7 +321,6 @@ async function deleteEvent(calendarId: string, eventId: string, token: string): 
 type Json = Record<string, unknown> & { id?: unknown; summary?: unknown; items?: unknown; start?: { dateTime?: unknown; date?: unknown }; status?: unknown };
 
 async function calendarFetch(token: string, path: string, init?: { method?: string; body?: Record<string, unknown> }): Promise<Json | null> {
-  if ((init?.method ?? "GET") !== "GET") assertPreviewWritable();
   const response = await fetch(`https://www.googleapis.com/calendar/v3${path}`, {
     method: init?.method ?? "GET",
     headers: {

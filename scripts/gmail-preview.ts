@@ -33,14 +33,13 @@ async function main() {
   const { gmailSearchQuery, matchGmailRecord, planGmailSuggestion } = await import("../src/lib/gmail-plan");
   const { parseAliases } = await import("../src/lib/aliases");
   const { db } = await import("../src/lib/db");
-  const { cardView } = await import("../src/lib/company-store");
 
   const me = await gmailAddress(token);
   const threadIds = await listThreadIds(token, gmailSearchQuery(null), 40);
   const [records, contacts] = await Promise.all([
     db.record.findMany({
-      select: { id: true, pipeline: true, stage: true, name: true, org: true },
-    }).then((rows) => rows.map(cardView)),
+      select: { id: true, pipeline: true, stage: true, company: true, name: true, aliases: true, website: true },
+    }),
     db.contact.findMany({ select: { email: true, recordId: true } }),
   ]);
   const cards = records.map((record) => ({

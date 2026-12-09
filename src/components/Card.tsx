@@ -1,7 +1,6 @@
 "use client";
 
 import { useDraggable } from "@dnd-kit/core";
-import { BoardRunMatch } from "@/components/BoardRunMatch";
 import { CardLinks } from "@/components/CardLinks";
 import { LeadScoreMark } from "@/components/LeadScoreMark";
 import { restoreLead, saveLeadVerdict } from "@/app/actions/lead-quality";
@@ -203,7 +202,6 @@ export function Card({
           ) : null}
         </div>
         <span className="flex items-center gap-2">
-          {card.pipeline === "job" && card.hasJobText && card.matchRate == null && !quiet ? <BoardRunMatch id={card.id} name={shown.title} /> : null}
           {onQuick ? (
             <button
               type="button"

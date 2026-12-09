@@ -173,7 +173,7 @@ test("contact later uses the date on the card", () => {
   const later = dueItems(
     [
       record({
-        id: "Brightledger",
+        id: "Databar",
         pipeline: "fractional",
         stage: "In progress",
         step: "Contact later",
@@ -188,7 +188,7 @@ test("contact later uses the date on the card", () => {
   const due = dueItems(
     [
       record({
-        id: "Brightledger",
+        id: "Databar",
         pipeline: "fractional",
         stage: "In progress",
         step: "Contact later",

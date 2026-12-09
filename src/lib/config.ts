@@ -1,12 +1,8 @@
 import { anthropicApiKey } from "@/lib/anthropic-key";
-import { databaseHost, previewReadOnly } from "@/lib/database-host";
-import type { HeaderStatus } from "@/lib/header-status";
-import { CRM_BASE_PATH, resolveAllowedOrigins, resolvePublicAddress, type PublicAddressSource } from "@/lib/public-address";
 
 export type CrmConfig = {
   name: string;
   publicUrl: string;
-  publicUrlSource: PublicAddressSource;
   ownerName: string;
   ownerSiteUrl: string;
   allowedOrigins: string[];
@@ -29,16 +25,17 @@ export function crmNameFromEnv(env: Env = process.env): string {
 
 export function crmConfig(env: Env = process.env): CrmConfig {
   const name = crmNameFromEnv(env);
-  const address = resolvePublicAddress(env);
-  const publicUrl = address.url;
+  const publicUrl = (env.CRM_PUBLIC_URL?.trim() || "http://localhost:3000/crm").replace(/\/$/, "");
   const ownerName = env.CRM_OWNER_NAME?.trim() || "the user";
   const ownerSiteUrl = env.CRM_OWNER_SITE_URL?.trim() || "";
-  const allowedOrigins = resolveAllowedOrigins(env);
+  const allowedOrigins = (env.CRM_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
   const fractionalLabel = env.CRM_PIPELINE_FRACTIONAL?.trim() || "Freelance & consulting";
   return {
     name,
     publicUrl,
-    publicUrlSource: address.source,
     ownerName,
     ownerSiteUrl,
     allowedOrigins,
@@ -52,8 +49,6 @@ export type PublicCrmConfig = Pick<CrmConfig, "name" | "ownerSiteUrl" | "fractio
   hasAiKey: boolean;
   jobLabel: string;
   secondPipeline: boolean;
-  status: HeaderStatus;
-  readOnly: boolean;
 };
 
 export function publicCrmConfig(env: Env = process.env): PublicCrmConfig {
@@ -66,8 +61,6 @@ export function publicCrmConfig(env: Env = process.env): PublicCrmConfig {
     hasAiKey: Boolean(anthropicApiKey(env.ANTHROPIC_API_KEY)),
     jobLabel: "Job search",
     secondPipeline: true,
-    status: { ai: "not_connected", google: "optional" },
-    readOnly: previewReadOnly(databaseHost(env.DATABASE_URL), env.CRM_PRODUCTION_HOST, env.VERCEL_ENV),
   };
 }
 
@@ -83,10 +76,8 @@ export function crmBrand(): PublicCrmConfig {
 }
 
 export function crmBasePath(env: Env = process.env): string {
-  const url = crmConfig(env).publicUrl;
-  if (!url) return CRM_BASE_PATH;
   try {
-    const path = new URL(url).pathname.replace(/\/$/, "");
+    const path = new URL(crmConfig(env).publicUrl).pathname.replace(/\/$/, "");
     return path === "/" ? "" : path;
   } catch {
     return "";

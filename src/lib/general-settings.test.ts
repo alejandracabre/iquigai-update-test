@@ -16,9 +16,9 @@ test("nothing saved and no env name uses the owner, then Iquigai CRM", () => {
 });
 
 test("CRM_NAME stays the fallback and a saved name wins", () => {
-  const env = { CRM_NAME: "Sam CRM", CRM_OWNER_NAME: "Sam", CRM_OWNER_SITE_URL: "https://example.com" };
+  const env = { CRM_NAME: "Ale CRM", CRM_OWNER_NAME: "Sam", CRM_OWNER_SITE_URL: "https://example.com" };
   const fallback = resolveGeneralSettings(null, env);
-  assert.equal(fallback.name, "Sam CRM");
+  assert.equal(fallback.name, "Ale CRM");
   assert.equal(fallback.ownerSiteUrl, "https://example.com");
 
   const saved = resolveGeneralSettings({ crmName: "Northwind CRM", ownerName: "Riley", ownerSiteUrl: "https://northwind.example" }, env);

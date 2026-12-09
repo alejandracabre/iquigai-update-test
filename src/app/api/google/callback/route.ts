@@ -1,8 +1,7 @@
 import { connection, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
-import { GOOGLE_STATE_COOKIE, googleRedirectUri } from "@/lib/google";
-import { googleCredentials } from "@/lib/google-credentials";
+import { GOOGLE_STATE_COOKIE, googleConfigured, googleRedirectUri } from "@/lib/google";
 import { loginRedirect, requestHosts, settingsRedirect } from "@/lib/google-flow";
 import { seal } from "@/lib/seal";
 import { safeEqual, SESSION_COOKIE, verifySessionToken } from "@/lib/session";
@@ -13,8 +12,7 @@ export async function GET(request: NextRequest) {
   const jar = await cookies();
   const signedIn = await verifySessionToken(jar.get(SESSION_COOKIE)?.value, process.env.APP_SECRET);
   if (!signedIn) return loginRedirect(request);
-  const credentials = await googleCredentials();
-  if (!credentials) return settingsRedirect(request, "config");
+  if (!googleConfigured()) return settingsRedirect(request, "config");
 
   const expected = jar.get(GOOGLE_STATE_COOKIE)?.value ?? "";
   const state = url.searchParams.get("state") ?? "";
@@ -25,7 +23,7 @@ export async function GET(request: NextRequest) {
   const code = url.searchParams.get("code");
   if (!redirectUri || !code) return settingsRedirect(request, "exchange");
 
-  const saved = await exchange(code, redirectUri, credentials.clientId, credentials.clientSecret);
+  const saved = await exchange(code, redirectUri);
   if (saved === "refresh") return settingsRedirect(request, "refresh");
   if (!saved) return settingsRedirect(request, "exchange");
 
@@ -34,14 +32,14 @@ export async function GET(request: NextRequest) {
     create: { id: 1, ...saved },
     update: saved,
   });
-  // A fresh sign-in clears an old "reconnect" or failed check.
-  await db.syncState.updateMany({ where: { id: 1 }, data: { lastGoogleCheckError: null } });
   return settingsRedirect(request, "connected");
 }
 
-async function exchange(code: string, redirectUri: string, clientId: string, clientSecret: string) {
+async function exchange(code: string, redirectUri: string) {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const appSecret = process.env.APP_SECRET;
-  if (!appSecret) return null;
+  if (!clientId || !clientSecret || !appSecret) return null;
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

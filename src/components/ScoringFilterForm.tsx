@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { saveScoringFilter } from "@/app/actions/match";
-import { errorText } from "@/lib/error-text";
 
 export function ScoringFilterForm({ titles, places }: { titles: string; places: string }) {
   const [titleText, setTitleText] = useState(titles);
@@ -19,7 +18,7 @@ export function ScoringFilterForm({ titles, places }: { titles: string; places: 
       await saveScoringFilter(titleText, placeText);
       setSaved(true);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't save the filter."));
+      setError(caught instanceof Error ? caught.message : "Couldn't save the filter.");
     } finally {
       setPending(false);
     }
