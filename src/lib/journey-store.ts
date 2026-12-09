@@ -2,7 +2,6 @@ import { revalidatePath } from "next/cache";
 import { CLOSED_REASONS, LOST_REASONS, stagesFor, type Pipeline } from "@/lib/constants";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
 import { bumpLastTouch, torontoNoon, torontoTodayInput } from "@/lib/dates";
-import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { directionFor, dueItems } from "@/lib/follow-ups";
 import { syncInterviewRound } from "@/lib/google-calendar";
@@ -19,9 +18,6 @@ import {
   isCloseOutcome,
   nextOpenStep,
   recordsStepTouch,
-  isForeignJourney,
-  remapSteps,
-  stepsToTick,
   tickThroughIndex,
   pipelineOf,
   presentSteps,
@@ -32,7 +28,7 @@ import {
   type JourneyStepState,
   type TemplateStep,
 } from "@/lib/card-journey";
-import { isLogTouch } from "@/lib/lead-score-panel";
+import { isMoveTouch } from "@/lib/pipeline-move";
 import { redactSecret } from "@/lib/redact";
 import { plainActionError } from "@/lib/sync-error";
 import { forwardStep } from "@/lib/steps";
@@ -53,8 +49,6 @@ export type JourneyView = {
   steps: Array<{
     position: number;
     name: string;
-    stage: string;
-    custom: boolean;
     interview: boolean;
     status: "done" | "open" | "skipped";
     current: boolean;
@@ -115,16 +109,7 @@ export async function loadJourneyView(recordId: string): Promise<JourneyView> {
 async function readJourney(recordId: string): Promise<JourneyView> {
   const record = await loadRecord(recordId);
   const template = await templateFor(record.pipeline);
-  let stored = await db.journeyStep.findMany({ where: { recordId }, orderBy: { position: "asc" } });
-  if (stored.length && isForeignJourney(record.pipeline, stored, await readTemplates())) {
-    // Steps left over from a pipeline move made before moves rebuilt them.
-    try {
-      await remapJourneyToPipeline(recordId);
-      stored = await db.journeyStep.findMany({ where: { recordId }, orderBy: { position: "asc" } });
-    } catch (error) {
-      console.error(`journey: could not rebuild steps after a pipeline move: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`);
-    }
-  }
+  const stored = await db.journeyStep.findMany({ where: { recordId }, orderBy: { position: "asc" } });
   const steps = presentSteps(template, stored.map(toState), toCard(record));
   const [touches, rounds, followUp] = await Promise.all([
     db.touch.findMany({ where: { recordId }, orderBy: { date: "desc" }, select: { id: true, date: true, channel: true, summary: true } }),
@@ -137,7 +122,7 @@ async function readJourney(recordId: string): Promise<JourneyView> {
   ]);
   return {
     steps: steps.map(toView),
-    touches: touches.filter((touch) => !isLogTouch(touch.summary)).map((touch) => ({
+    touches: touches.filter((touch) => !isMoveTouch(touch.summary)).map((touch) => ({
       id: touch.id,
       date: touch.date.toISOString(),
       channel: touch.channel,
@@ -505,22 +490,18 @@ async function loadRecord(id: string): Promise<RecordRow> {
       nextStepDate: true,
       lastTouchDate: true,
       name: true,
+      company: true,
       firstContactDate: true,
       stageEnteredAt: true,
       createdAt: true,
-      org: true,
     },
-  }).then((found) => (found ? cardView(found) : null));
+  });
   if (!record) throw new Error("Record not found");
   return record;
 }
 
 async function materialize(record: RecordRow, template: TemplateStep[]) {
   const existing = await db.journeyStep.findMany({ where: { recordId: record.id }, orderBy: { position: "asc" } });
-  if (existing.length && isForeignJourney(record.pipeline, existing, await readTemplates())) {
-    await replaceSteps(record.id, remapSteps(existing, template));
-    return db.journeyStep.findMany({ where: { recordId: record.id }, orderBy: { position: "asc" } });
-  }
   if (existing.length) return existing;
   const derived = deriveSteps(template, toCard(record));
   await db.journeyStep.createMany({
@@ -540,30 +521,17 @@ async function materialize(record: RecordRow, template: TemplateStep[]) {
   return db.journeyStep.findMany({ where: { recordId: record.id }, orderBy: { position: "asc" } });
 }
 
-// After a pipeline move: rebuild the steps from the new pipeline's template,
-// keep every step done under the same name, then tick through the stage.
-export async function remapJourneyToPipeline(recordId: string): Promise<void> {
-  const record = await loadRecord(recordId);
-  const rows = await db.journeyStep.findMany({ where: { recordId }, orderBy: { position: "asc" } });
-  if (rows.length) await replaceSteps(recordId, remapSteps(rows, await templateFor(record.pipeline)));
-  await syncStepsToStage(recordId, record.stage);
-}
-
-async function replaceSteps(recordId: string, next: ReturnType<typeof remapSteps>): Promise<void> {
-  await db.$transaction([
-    db.journeyStep.deleteMany({ where: { recordId } }),
-    db.journeyStep.createMany({ data: next.map((row) => ({ ...row, recordId })) }),
-  ]);
-}
-
 export async function syncStepsToStage(recordId: string, stage: string): Promise<void> {
   const record = await loadRecord(recordId);
   const template = await templateFor(record.pipeline);
-  const cutoff = tickThroughIndex(template, record.pipeline, stage);
+  const cutoff = tickThroughIndex(template, stage);
   if (cutoff < 0) return;
   const rows = await materialize(record, template);
+  const through = new Set(template.slice(0, cutoff + 1).map((step) => step.name.trim().toLowerCase()));
   const doneAt = new Date();
-  for (const row of stepsToTick(template, record.pipeline, stage, rows)) {
+  for (const row of rows) {
+    if (row.custom || row.status !== "open") continue;
+    if (!through.has(row.name.trim().toLowerCase())) continue;
     await db.journeyStep.update({ where: { id: row.id }, data: { status: "done", doneAt: row.doneAt ?? doneAt } });
   }
 }
@@ -646,9 +614,7 @@ async function followUpFor(record: RecordRow) {
   const [touches, rounds, contacts, rules, dismissals] = await Promise.all([
     db.touch.findMany({ where: { recordId: record.id }, select: { id: true, date: true, direction: true, summary: true } }),
     db.interviewRound.findMany({ where: { recordId: record.id }, select: { id: true, date: true, status: true } }),
-    db.personLink
-      .findMany({ where: { recordId: record.id }, select: { personId: true, outreachAt: true } })
-      .then((links) => links.map((link) => ({ id: link.personId, sentAt: link.outreachAt }))),
+    db.contact.findMany({ where: { recordId: record.id }, select: { id: true, sentAt: true } }),
     db.followUpRule.findMany({ where: { active: true } }),
     db.followUpDismissal.findMany({ where: { recordId: record.id } }),
   ]);
@@ -669,7 +635,7 @@ async function followUpFor(record: RecordRow) {
           id: touch.id,
           date: touch.date,
           direction: touch.direction === "in" ? ("in" as const) : ("out" as const),
-          log: isLogTouch(touch.summary),
+          log: isMoveTouch(touch.summary),
         })),
         rounds,
         contacts,
@@ -722,8 +688,6 @@ function toView(step: JourneyStepState): JourneyView["steps"][number] {
   return {
     position: step.position,
     name: step.name,
-    stage: step.stage,
-    custom: step.custom,
     interview: step.interview,
     status: step.status,
     current: step.current,

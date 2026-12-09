@@ -10,7 +10,6 @@ import { ElfWait } from "@/components/ElfWait";
 import { formatUsd, type AiQuote } from "@/lib/ai-prices";
 import { postJson } from "@/lib/client-fetch";
 import type { EnrichCompanyResult, EnrichPatch, EnrichRow } from "@/lib/enrich";
-import { errorText } from "@/lib/error-text";
 
 type Phase = "closed" | "confirm" | "running" | "review";
 
@@ -46,7 +45,7 @@ export function EnrichFlow({
       setQuote(next);
       setPhase("confirm");
     } catch (error) {
-      setButtonError(errorText(error, "Couldn't check the cost."));
+      setButtonError(error instanceof Error ? error.message : "Couldn't check the cost.");
     }
   }
 
@@ -140,7 +139,7 @@ export function EnrichFlow({
       onPatch(companyId, result.patch);
       hide(companyId, row.field);
     } catch (error) {
-      setRowError(errorText(error, "Couldn't save that field."));
+      setRowError(error instanceof Error ? error.message : "Couldn't save that field.");
     } finally {
       setBusyKey(null);
     }
@@ -164,7 +163,7 @@ export function EnrichFlow({
         for (const row of company.rows) hide(company.id, row.field);
         if (result.duplicates.length) setRowError(`${result.duplicates[0]?.company ?? "Another card"} already has this website.`);
       } catch (error) {
-        setRowError(errorText(error, "Couldn't save those fields."));
+        setRowError(error instanceof Error ? error.message : "Couldn't save those fields.");
         break;
       }
     }
@@ -179,7 +178,7 @@ export function EnrichFlow({
       onRemove(companyId);
       setResults((current) => current.filter((company) => company.id !== companyId));
     } catch (error) {
-      setRowError(errorText(error, "Couldn't merge those cards."));
+      setRowError(error instanceof Error ? error.message : "Couldn't merge those cards.");
     } finally {
       setBusyKey(null);
     }
@@ -308,7 +307,7 @@ async function postEnrich(body: { accepted: true; ids: string[]; runId: string |
   try {
     return await postJson<EnrichResponse>("/crm/api/enrich", body);
   } catch (error) {
-    return { ...emptyEnrich, fatal: errorText(error, "Took too long, try again") };
+    return { ...emptyEnrich, fatal: error instanceof Error ? error.message : "Took too long, try again" };
   }
 }
 

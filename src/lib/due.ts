@@ -1,8 +1,6 @@
-import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { dueItems, overdueIds, type Direction, type FollowRecord } from "@/lib/follow-ups";
 import { loadPipelineSettings } from "@/lib/pipeline-settings";
-import { isLogTouch } from "@/lib/lead-score-panel";
 
 export async function loadDue(now = new Date()) {
   const settings = await loadPipelineSettings();
@@ -18,16 +16,16 @@ export async function loadDue(now = new Date()) {
         stage: true,
         step: true,
         name: true,
+        company: true,
         firstContactDate: true,
         stageEnteredAt: true,
         nextStepDate: true,
         createdAt: true,
         touches: { select: { id: true, date: true, direction: true, summary: true } },
         interviewRounds: { select: { id: true, date: true, status: true } },
-        personLinks: { select: { personId: true, outreachAt: true } },
-        org: true,
+        contacts: { select: { id: true, sentAt: true } },
       },
-    }).then((rows) => rows.map(cardView)),
+    }),
     db.followUpRule.findMany({ where: { active: true } }),
     db.followUpDismissal.findMany({
       select: { recordId: true, ruleId: true, basisKey: true, doneAt: true, snoozeUntil: true },
@@ -55,7 +53,7 @@ function toFollow(record: {
   createdAt: Date;
   touches: { id: string; date: Date; direction: string; summary: string }[];
   interviewRounds: FollowRecord["rounds"];
-  personLinks: { personId: string; outreachAt: Date | null }[];
+  contacts: FollowRecord["contacts"];
 }): FollowRecord {
   return {
     id: record.id,
@@ -72,10 +70,10 @@ function toFollow(record: {
       id: touch.id,
       date: touch.date,
       direction: asDirection(touch.direction),
-      log: isLogTouch(touch.summary),
+      log: touch.summary.startsWith("Moved from "),
     })),
     rounds: record.interviewRounds,
-    contacts: record.personLinks.map((link) => ({ id: link.personId, sentAt: link.outreachAt })),
+    contacts: record.contacts,
   };
 }
 

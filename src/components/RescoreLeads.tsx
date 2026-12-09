@@ -5,7 +5,6 @@ import { previewLeadRescore, runLeadRescore } from "@/app/actions/lead-score";
 import { AiAction } from "@/components/AiAction";
 import { handoffPrompt } from "@/lib/ai-handoff";
 import { formatScoreCost } from "@/lib/lead-score";
-import { errorText } from "@/lib/error-text";
 
 type Preview = {
   leads: number;
@@ -28,7 +27,7 @@ export function RescoreLeads() {
     try {
       setPreview(await previewLeadRescore());
     } catch (caught) {
-      setError(errorText(caught, "Couldn't count the leads."));
+      setError(caught instanceof Error ? caught.message : "Couldn't count the leads.");
     } finally {
       setPending(false);
     }
@@ -42,7 +41,7 @@ export function RescoreLeads() {
       setPreview(null);
       setResult(`Rescored ${done.scored} leads${done.failed ? `, ${done.failed} failed` : ""}.`);
     } catch (caught) {
-      setError(errorText(caught, "The rescore did not finish."));
+      setError(caught instanceof Error ? caught.message : "The rescore did not finish.");
     } finally {
       setPending(false);
     }

@@ -1,3 +1,6 @@
+export const DRAFT_KINDS = ["first touch", "follow-up", "cover letter"] as const;
+export type DraftKind = (typeof DRAFT_KINDS)[number];
+
 export const ENRICH_INPUTS = ["website", "linkedin", "employees", "remote_policy", "hq", "funding", "what_they_do"] as const;
 
 export const RECORD_ENRICH_FIELDS = ["website", "linkedin", "description", "employees", "hq", "funding", "remote_policy"] as const;
@@ -57,6 +60,28 @@ export function enrichUpdates(
     updates.push({ column, value });
   }
   return updates;
+}
+
+export function mergeDrafts(stored: string | null | undefined, kind: DraftKind, text: string): string {
+  const parsed = readDrafts(stored);
+  parsed[kind] = text.trim();
+  return JSON.stringify(parsed);
+}
+
+export function readDrafts(stored: string | null | undefined): Partial<Record<DraftKind, string>> {
+  if (!stored) return {};
+  try {
+    const parsed = JSON.parse(stored) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const drafts: Partial<Record<DraftKind, string>> = {};
+    for (const kind of DRAFT_KINDS) {
+      const value = (parsed as Record<string, unknown>)[kind];
+      if (typeof value === "string" && value.trim()) drafts[kind] = value;
+    }
+    return drafts;
+  } catch {
+    return {};
+  }
 }
 
 function clean(value: string | null | undefined): string {

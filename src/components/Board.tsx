@@ -17,7 +17,6 @@ import { movePipeline, moveStage, undoPipelineMove } from "@/app/actions/records
 import { DISCARDED_STAGE, STAGES, stagesFor } from "@/lib/constants";
 import { passesScoreFilter, sortBoard, sortLeadColumn, stageFromDropId, type BoardCard, type BoardPipeline, type BoardScoreFilter, type BoardSort } from "@/lib/board";
 import { mcpUpdateLabel, type McpChangeNotice } from "@/lib/mcp-changes";
-import { cardsUpdatedLabel, drawerBottomReserve, drawerPhoneNow, mergeNotice, pushToast, splitNotice, toastSpot, toastSpotClass, toastText, subscribeDrawerPhone, type BoardToast } from "@/lib/toast-rules";
 import { Duplicates } from "@/components/Duplicates";
 import { duplicateGroups, otherDuplicate } from "@/lib/duplicates";
 import { displayCompany } from "@/lib/card-links";
@@ -37,7 +36,6 @@ import { QuickUpdateSheet } from "@/components/QuickUpdateSheet";
 import { DisqualifiedPanel } from "@/components/DisqualifiedPanel";
 import { RecordDrawer } from "@/components/RecordDrawer";
 import { TableView } from "@/components/TableView";
-import { errorText } from "@/lib/error-text";
 
 type PendingMove = {
   id: string;
@@ -167,13 +165,13 @@ export function Board({
   overdueIds = [],
   overdueWhy = {},
   overdueCount = 0,
+  googleConnected = false,
   inboxCount = 0,
   templates,
   followUpDue = {},
   dismissedPairs = [],
   startDisqualified = false,
   startSearch = false,
-  startOpenId = null,
 }: {
   pipeline: BoardPipeline;
   records: BoardCard[];
@@ -182,19 +180,19 @@ export function Board({
   overdueIds?: string[];
   overdueWhy?: Record<string, string>;
   overdueCount?: number;
+  googleConnected?: boolean;
   inboxCount?: number;
   templates?: { job: TemplateStep[]; fractional: TemplateStep[] };
   followUpDue?: Record<string, string>;
   dismissedPairs?: string[];
   startDisqualified?: boolean;
   startSearch?: boolean;
-  startOpenId?: string | null;
 }) {
   const router = useRouter();
   const labels = usePipelineLabels();
   const [cards, setCards] = useState(records);
   const [recordStamp, setRecordStamp] = useState(() => stamp(records));
-  const [toasts, setToasts] = useState<BoardToast[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
   const [mcpToast, setMcpToast] = useState<McpChangeNotice | null>(null);
   const [highlighted, setHighlighted] = useState<string[]>([]);
   const changeCursor = useRef<string | null>(null);
@@ -219,12 +217,6 @@ export function Board({
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  useEffect(() => {
-    // A card named in the link opens after mount, so the window reads its
-    // saved size in the browser and the server render stays the plain board.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (startOpenId) setOpenId(startOpenId);
-  }, [startOpenId]);
   const [disqualifiedOpen, setDisqualifiedOpen] = useState(startDisqualified);
   const phone = useSyncExternalStore(subscribePhone, phoneNow, () => false);
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -249,10 +241,10 @@ export function Board({
   }, [startSearch]);
 
   useEffect(() => {
-    if (!toasts.length) return;
-    const timer = window.setTimeout(() => setToasts([]), 4000);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(timer);
-  }, [toasts]);
+  }, [toast]);
 
   useEffect(() => {
     let stop = false;
@@ -270,8 +262,7 @@ export function Board({
           return;
         }
         if (notice.count < 1) return;
-        // A repeat folds into the toast already showing.
-        setMcpToast((current) => (current?.changedAt === notice.changedAt && current.count === notice.count ? current : mergeNotice(current, notice)));
+        setMcpToast((current) => (current?.changedAt === notice.changedAt && current.count === notice.count ? current : notice));
       } catch {
         return;
       }
@@ -291,10 +282,6 @@ export function Board({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
-
-  function refreshBoard() {
-    router.refresh();
-  }
 
   function showMcpChanges() {
     const notice = mcpToast;
@@ -342,12 +329,6 @@ export function Board({
   const activeCard = cards.find((card) => card.id === activeId) ?? null;
   const pendingCard = cards.find((card) => card.id === pendingMove?.id) ?? null;
   const openCard = cards.find((card) => card.id === openId) ?? null;
-  const drawerPhone = useSyncExternalStore(subscribeDrawerPhone, drawerPhoneNow, () => false);
-  const spot = toastSpot(Boolean(openCard), drawerPhone);
-  // With a card open, its own changes refresh the window in place. Only other
-  // cards are counted in the toast.
-  const shownNotice = openCard ? splitNotice(mcpToast, openCard.id).others : mcpToast;
-  const toastShowing = Boolean(shownNotice || toasts.length || undoToast || verdictUndo);
   const quickCard = cards.find((card) => card.id === quickId) ?? null;
   const visibleStages = phone && shown === "kanban" ? stages.slice(Math.min(columnIndex, Math.max(stages.length - 1, 0)), Math.min(columnIndex, Math.max(stages.length - 1, 0)) + 1) : stages;
 
@@ -391,14 +372,9 @@ export function Board({
     return null;
   }
 
-  function showToast(message: string) {
-    setToasts((current) => pushToast(current, message));
-  }
-
   function applySavedCard(next: BoardCard) {
     const previous = cards.find((item) => item.id === next.id);
-    // The open card says "Saved" next to its own Save button instead.
-    if (previous && previous.stage !== next.stage && next.id !== openId) showToast(`Moved to ${next.stage}`);
+    if (previous && previous.stage !== next.stage) setToast(`Moved to ${next.stage}`);
     setCards(cards.map((item) => (item.id === next.id ? next : item)));
   }
 
@@ -433,10 +409,10 @@ export function Board({
     );
     try {
       await moveStage({ id, stage, closedReason, step, note });
-      showToast(`Moved to ${stage}`);
+      setToast(`Moved to ${stage}`);
     } catch (error) {
       setCards(previous);
-      showToast(errorText(error, "Couldn't move that card."));
+      setToast(error instanceof Error ? error.message : "Couldn't move that card.");
     }
   }
 
@@ -485,7 +461,7 @@ export function Board({
       moved,
     });
     setQuickId(null);
-    // An open card stays open after a pipeline move and shows the new header.
+    setOpenId(null);
   }
 
   async function moveCards(list: BoardCard[]) {
@@ -507,7 +483,7 @@ export function Board({
       }
     } catch (error) {
       await Promise.all(done.map((item) => undoPipelineMove(item).catch(() => undefined)));
-      showToast(errorText(error, "Couldn't move those cards."));
+      setToast(error instanceof Error ? error.message : "Couldn't move those cards.");
       return false;
     }
     rememberMove(nextCards, done);
@@ -527,15 +503,14 @@ export function Board({
       for (const item of current.items) await undoPipelineMove(item);
     } catch (error) {
       setCards(current.moved);
-      showToast(errorText(error, "Couldn't undo that move."));
+      setToast(error instanceof Error ? error.message : "Couldn't undo that move.");
     }
   }
 
   return (
     <div className="flex flex-1 flex-col gap-4 px-4 pb-24 pt-4 md:pb-4">
       <AppHeader
-        current={pipeline === "job" || pipeline === "fractional" || pipeline === "all" ? pipeline : "job"}
-        inboxCount={inboxCount}
+        connected={googleConnected}
         extra={
           <button
             type="button"
@@ -823,66 +798,54 @@ export function Board({
           onClose={() => setOpenId(null)}
           onSaved={applySavedCard}
           onMoved={onPipelineMoved}
-          onStale={refreshBoard}
-          bottomReserve={drawerBottomReserve(drawerPhone, toastShowing)}
           onRemove={(id) => {
             setCards((current) => current.filter((card) => card.id !== id));
             setOpenId(null);
           }}
-          onOpenCard={(id, cardPipeline) => {
-            if (cards.some((card) => card.id === id)) setOpenId(id);
-            else router.push(`/?pipeline=${encodeURIComponent(cardPipeline)}&open=${encodeURIComponent(id)}`);
-          }}
         />
       ) : null}
-      {toastShowing ? (
-        <div className={toastSpotClass(spot)}>
-          {shownNotice ? (
-            <div role="status" className={toastClass}>
-              <span>{openCard ? cardsUpdatedLabel(shownNotice.count) : mcpUpdateLabel(shownNotice.name, shownNotice.count)}</span>
-              <button type="button" className="cursor-pointer font-semibold underline" onClick={showMcpChanges}>
-                Show
-              </button>
-            </div>
-          ) : null}
-          {toasts.map((item) => (
-            <p key={item.message} role="status" className={toastClass}>
-              {toastText(item)}
-            </p>
-          ))}
-          {verdictUndo ? (
-            <div role="status" className={toastClass}>
-              <span>{verdictUndo.name} disqualified</span>
-              <button
-                type="button"
-                className="cursor-pointer font-semibold underline"
-                onClick={() => {
-                  const current = verdictUndo;
-                  setVerdictUndo(null);
-                  void undoLeadVerdict(current.feedbackId).then(() => {
-                    setCards((cardsNow) => cardsNow.map((card) => (card.id === current.recordId ? { ...card, disqualifiedAt: null } : card)));
-                  });
-                }}
-              >
-                Undo
-              </button>
-            </div>
-          ) : null}
-          {undoToast ? (
-            <div role="status" className={toastClass}>
-              <span>{undoToast.message}</span>
-              <button type="button" className="cursor-pointer font-semibold underline" onClick={() => void undoLastMove()}>
-                Undo
-              </button>
-            </div>
-          ) : null}
+      {mcpToast ? (
+        <div role="status" className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent md:bottom-4">
+          <span>{mcpUpdateLabel(mcpToast.name, mcpToast.count)}</span>
+          <button type="button" className="cursor-pointer font-semibold underline" onClick={showMcpChanges}>
+            Show
+          </button>
+        </div>
+      ) : null}
+      {toast ? (
+        <p role="status" className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent md:bottom-4">
+          {toast}
+        </p>
+      ) : null}
+      {verdictUndo ? (
+        <div role="status" className="fixed bottom-32 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent md:bottom-16">
+          <span>{verdictUndo.name} disqualified</span>
+          <button
+            type="button"
+            className="cursor-pointer font-semibold underline"
+            onClick={() => {
+              const current = verdictUndo;
+              setVerdictUndo(null);
+              void undoLeadVerdict(current.feedbackId).then(() => {
+                setCards((cardsNow) => cardsNow.map((card) => (card.id === current.recordId ? { ...card, disqualifiedAt: null } : card)));
+              });
+            }}
+          >
+            Undo
+          </button>
+        </div>
+      ) : null}
+      {undoToast ? (
+        <div role="status" className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent md:bottom-4">
+          <span>{undoToast.message}</span>
+          <button type="button" className="cursor-pointer font-semibold underline" onClick={() => void undoLastMove()}>
+            Undo
+          </button>
         </div>
       ) : null}
     </div>
   );
 }
-
-const toastClass = "flex items-center gap-3 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent shadow-paper";
 
 function duplicateLabel(groups: ReturnType<typeof duplicateGroups>, cards: BoardCard[], id: string): { title: string; stage: string } | null {
   const other = otherDuplicate(groups, id);

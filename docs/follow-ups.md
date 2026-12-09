@@ -6,7 +6,7 @@ The CRM reminds you. It never sends email. Pushes go only to browsers you turned
 
 Settings lists one row per follow-up rule. Change the days, turn a row off, or add a row. A record can snooze a single reminder for 2 days, 1 week, or a date you pick. Mark done hides that reminder until the message, interview, or stage it is based on changes.
 
-Contact later uses the date already on the card. For example, a card set to Contact later on January 5 comes back that day.
+Contact later uses the date already on the card. Databar is January 5.
 
 ## Morning push
 

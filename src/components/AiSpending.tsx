@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { saveAiLimit } from "@/app/actions/ai-spend";
 import { formatUsd } from "@/lib/ai-prices";
-import { errorText } from "@/lib/error-text";
 
 export function AiSpending({
   limit,
@@ -28,7 +27,7 @@ export function AiSpending({
       setMessage("Saved");
       router.refresh();
     } catch (error) {
-      setMessage(errorText(error, "Couldn't save the limit."));
+      setMessage(error instanceof Error ? error.message : "Couldn't save the limit.");
     } finally {
       setPending(false);
     }

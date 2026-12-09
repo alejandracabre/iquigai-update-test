@@ -51,7 +51,7 @@ test("a pasted company URL becomes the website and the domain name", () => {
 
 test("a job board host never becomes the website", () => {
   for (const jobPostUrl of [
-    "https://careerpuck.com/examplecorp/product-manager",
+    "https://careerpuck.com/ledgebrook/product-manager",
     "https://boards.greenhouse.io/acme/jobs/1",
     "https://jobs.ashbyhq.com/acme/pm",
     "https://jobs.lever.co/acme/123",
@@ -67,7 +67,7 @@ test("a job board host never becomes the website", () => {
     assert.equal(links.jobPost, jobPostUrl);
   }
   assert.equal(
-    absorbUrlFields({ name: "Acme", company: "https://careerpuck.com/examplecorp/product-manager", website: null }).website,
+    absorbUrlFields({ name: "Acme", company: "https://careerpuck.com/ledgebrook/product-manager", website: null }).website,
     null,
   );
 });

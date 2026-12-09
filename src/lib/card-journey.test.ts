@@ -199,15 +199,13 @@ test("a step moves the card forward and a closed stage stays put", () => {
   assert.equal(forwardStage("fractional", "Closed", "Contacted"), "Closed");
   assert.equal(forwardStage("fractional", "Lost", "Closed"), "Lost");
   const job = defaultTemplate("job");
-  assert.equal(job[tickThroughIndex(job, "job", "Applied")]?.name, "Send application");
-  assert.equal(job[tickThroughIndex(job, "job", "In progress")]?.name, "Follow up");
-  assert.equal(job[tickThroughIndex(job, "job", "Offer")]?.name, "References");
-  assert.equal(tickThroughIndex(job, "job", "Lead"), -1);
-  assert.equal(tickThroughIndex(job, "job", "Discarded"), -1);
+  assert.equal(job[tickThroughIndex(job, "Applied")]?.name, "Send application");
+  assert.equal(job[tickThroughIndex(job, "In progress")]?.name, "Recruiter screen");
+  assert.equal(tickThroughIndex(job, "Lead"), -1);
+  assert.equal(tickThroughIndex(job, "Discarded"), -1);
   const fractional = defaultTemplate("fractional");
-  assert.equal(fractional[tickThroughIndex(fractional, "fractional", "Contacted")]?.name, "Networking");
-  assert.equal(fractional[tickThroughIndex(fractional, "fractional", "In progress")]?.name, "Intro call");
-  assert.equal(fractional[tickThroughIndex(fractional, "fractional", "Closed")]?.name, "Fee negotiation");
+  assert.equal(fractional[tickThroughIndex(fractional, "Contacted")]?.name, "Send intro email");
+  assert.equal(fractional[tickThroughIndex(fractional, "Closed")]?.name, "Contract signed");
 });
 
 test("the tile shows the last event and only a real next line", () => {

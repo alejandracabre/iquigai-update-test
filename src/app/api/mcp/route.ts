@@ -1,9 +1,9 @@
 import { crmConfig } from "@/lib/config";
+import { loadGeneralSettings } from "@/lib/general-settings";
 import { mcpUnauthorized } from "@/lib/mcp-auth";
 import { handleMcpRpc, type RpcRequest } from "@/lib/mcp-protocol";
 import { runWithMcpActor } from "@/lib/mcp-activity";
 import { connectionForToken, markConnectionUsed, mcpDependencies } from "@/lib/mcp-store";
-import { MCP_SERVER_NAME } from "@/lib/mcp-tools";
 
 export const maxDuration = 60;
 
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } }, { status: 400 });
   }
   const result = await runWithMcpActor({ id: connection.id, name: connection.name }, async () =>
-    handleMcpRpc(body as RpcRequest, connection.access, await mcpDependencies(), MCP_SERVER_NAME, connection.toolAccess),
+    handleMcpRpc(body as RpcRequest, connection.access, await mcpDependencies(), (await loadGeneralSettings()).name, connection.toolAccess),
   );
   await markConnectionUsed(connection.id);
   if (!result.body) return new Response(null, { status: result.status });

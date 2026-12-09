@@ -8,7 +8,6 @@ import { LeadScoreMark } from "@/components/LeadScoreMark";
 import { LeadVerdict } from "@/components/LeadVerdict";
 import { usePipelineLabels, useSecondPipeline } from "@/components/PipelineProvider";
 import { CLOSED_REASONS, INTERVIEW_ROUND_TYPES, LOST_REASONS } from "@/lib/constants";
-import { errorText } from "@/lib/error-text";
 
 const ROUND_LABELS: Record<(typeof INTERVIEW_ROUND_TYPES)[number], string> = {
   recruiter: "Recruiter",
@@ -112,7 +111,7 @@ function SuggestionRow({
       }
       router.refresh();
     } catch (caught) {
-      setError(errorText(caught, "Couldn't accept that suggestion."));
+      setError(caught instanceof Error ? caught.message : "Couldn't accept that suggestion.");
     } finally {
       setPending(false);
     }
@@ -125,7 +124,7 @@ function SuggestionRow({
       await dismissSuggestion(item.id);
       router.refresh();
     } catch (caught) {
-      setError(errorText(caught, "Couldn't dismiss that suggestion."));
+      setError(caught instanceof Error ? caught.message : "Couldn't dismiss that suggestion.");
     } finally {
       setPending(false);
     }

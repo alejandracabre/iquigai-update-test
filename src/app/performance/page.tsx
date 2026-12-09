@@ -5,9 +5,9 @@ import { parseAliases } from "@/lib/aliases";
 import { parseFieldMeta } from "@/lib/enrich";
 import type { BoardCard } from "@/lib/board";
 import type { Pipeline } from "@/lib/constants";
-import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { loadDue } from "@/lib/due";
+import { googleConnected } from "@/lib/google";
 import { pendingSuggestionCount } from "@/lib/inbox";
 import { leadQualityReport, parseLeadReasons } from "@/lib/lead-score";
 import { loadPipelineSettings } from "@/lib/pipeline-settings";
@@ -33,7 +33,6 @@ import {
   type MetricRecord,
   type RangeKey,
 } from "@/lib/metrics";
-import { isLogTouch } from "@/lib/lead-score-panel";
 
 export default function Performance({
   searchParams,
@@ -58,20 +57,18 @@ async function PerformancePage({
   const track = params.track === "fractional" && settings.secondEnabled ? "fractional" : "job";
   const range: RangeKey = params.range === "90" || params.range === "30" ? params.range : "all";
   const now = new Date();
-  const [records, due, inboxCount, feedback] = await Promise.all([
-    db.record
-      .findMany({
+  const [records, due, connected, inboxCount, feedback] = await Promise.all([
+    db.record.findMany({
     include: {
-      org: true,
       touches: { select: { date: true, channel: true, summary: true } },
-      personLinks: { select: { outreachAt: true } },
+      contacts: { select: { sentAt: true } },
       interviewRounds: { select: { date: true, number: true, type: true } },
       tasks: { where: { status: { not: "done" } }, select: { id: true } },
-      _count: { select: { personLinks: true, interviewRounds: true } },
+      _count: { select: { contacts: true, interviewRounds: true } },
     },
-      })
-      .then((rows) => rows.map(cardView)),
+    }),
     loadDue(now),
+    googleConnected(),
     pendingSuggestionCount(),
     db.leadFeedback.findMany({ select: { verdict: true, source: true, agentGuess: true, createdAt: true } }),
   ]);
@@ -94,14 +91,12 @@ async function PerformancePage({
     lastTouchDate: record.lastTouchDate?.toISOString() ?? null,
     createdAt: record.createdAt.toISOString(),
     touches: record.touches
-      .filter((touch) => !isLogTouch(touch.summary))
+      .filter((touch) => !touch.summary.startsWith("Moved from "))
       .map((touch) => ({ date: touch.date.toISOString(), channel: touch.channel, summary: touch.summary })),
     rounds: record.interviewRounds.map((round) => ({ date: round.date?.toISOString() ?? null, number: round.number, type: round.type })),
-    outreach: record.personLinks.map((link) => link.outreachAt?.toISOString()).filter((date): date is string => Boolean(date)),
+    outreach: record.contacts.map((contact) => contact.sentAt?.toISOString()).filter((date): date is string => Boolean(date)),
     disqualifiedAt: record.disqualifiedAt?.toISOString() ?? null,
   }));
-  const sharedBy = new Map<string, number>();
-  for (const record of records) sharedBy.set(record.companyId, (sharedBy.get(record.companyId) ?? 0) + 1);
   const cards: BoardCard[] = records.map((record) => ({
     id: record.id,
     pipeline: record.pipeline as Pipeline,
@@ -111,8 +106,6 @@ async function PerformancePage({
     furthestStep: record.furthestStep,
     name: record.name,
     company: record.company,
-    companyId: record.companyId,
-    companyCardCount: sharedBy.get(record.companyId) ?? 1,
     role: record.role,
     remote: record.remote,
     comp: record.comp,
@@ -137,7 +130,6 @@ async function PerformancePage({
     matchReasons: parseLeadReasons(record.matchReasons),
     matchBadge: null,
     matchOverride: record.matchOverride,
-    hasJobText: Boolean(record.jobText?.trim()),
     companyFit: record.companyFit,
     disqualifiedAt: record.disqualifiedAt?.toISOString() ?? null,
     leadScore: record.leadScore,
@@ -160,7 +152,7 @@ async function PerformancePage({
     rolesCheckedAt: record.rolesCheckedAt?.toISOString() ?? null,
     remotePolicy: record.remotePolicy,
     fieldMeta: parseFieldMeta(record.fieldMeta),
-    contactCount: record._count.personLinks,
+    contactCount: record._count.contacts,
     roundCount: record._count.interviewRounds,
     openTaskCount: record.tasks.length,
     aliases: parseAliases(record.aliases),
@@ -203,6 +195,7 @@ async function PerformancePage({
           gantt: `${bars.filter((bar) => bar.open).length} still open`,
         }}
         overdueCount={due.overdueCount}
+        googleConnected={connected}
         inboxCount={inboxCount}
         quality={quality}
       />
@@ -252,6 +245,7 @@ async function PerformancePage({
         gantt: `${bars.filter((bar) => bar.open).length} still open`,
       }}
     overdueCount={due.overdueCount}
+    googleConnected={connected}
     inboxCount={inboxCount}
     quality={quality}
   />

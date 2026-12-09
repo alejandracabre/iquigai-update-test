@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 const STORAGE_KEY = "crm.settings.panels";
 
@@ -21,21 +21,8 @@ export function SettingsPanel({
     writeOpen(id, !open);
   }
 
-  // A link like /settings#mcp opens that panel and scrolls to it.
-  useEffect(() => {
-    function openFromHash() {
-      const hash = window.location.hash.slice(1);
-      if (hash !== id && !(id === "connections" && hash === "google")) return;
-      writeOpen(id, true);
-      requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
-    }
-    openFromHash();
-    window.addEventListener("hashchange", openFromHash);
-    return () => window.removeEventListener("hashchange", openFromHash);
-  }, [id]);
-
   return (
-    <section id={id} className="scroll-mt-4 rounded-lg border border-line bg-card">
+    <section id={id === "connections" ? "google" : undefined} className="scroll-mt-4 rounded-lg border border-line bg-card">
       <button
         type="button"
         className="flex h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-sm font-semibold"

@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { crmBrand } from "@/lib/config";
 import { saveNotificationSettings, savePushSubscription } from "@/app/actions/follow-ups";
-import { errorText } from "@/lib/error-text";
 
 export function NotificationSettings({
   morningDigest,
@@ -30,7 +29,7 @@ export function NotificationSettings({
     try {
       await saveNotificationSettings({ morningDigest: nextMorning, interviewAlerts: nextInterviews, followUpCalendar: nextCalendar });
     } catch (caught) {
-      setStatus(errorText(caught, "Couldn't save those settings."));
+      setStatus(caught instanceof Error ? caught.message : "Couldn't save those settings.");
     }
   }
 
@@ -61,7 +60,7 @@ export function NotificationSettings({
       await savePushSubscription({ endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } });
       setStatus("This phone will get the morning count.");
     } catch (caught) {
-      setStatus(errorText(caught, "Couldn't turn on notifications."));
+      setStatus(caught instanceof Error ? caught.message : "Couldn't turn on notifications.");
     } finally {
       setPending(false);
     }

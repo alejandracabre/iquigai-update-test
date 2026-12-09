@@ -10,8 +10,6 @@ function card(patch: Partial<BoardCard> & Pick<BoardCard, "id" | "name">): Board
     step: null,
     furthestStep: null,
     company: null,
-    companyId: "co_test",
-    companyCardCount: 1,
     role: null,
     remote: null,
     comp: null,
@@ -36,7 +34,6 @@ function card(patch: Partial<BoardCard> & Pick<BoardCard, "id" | "name">): Board
     matchReasons: [],
     matchBadge: null,
     matchOverride: false,
-    hasJobText: false,
     companyFit: null,
     pitch: null,
     hq: null,
@@ -85,14 +82,14 @@ test("match filters keep real scores and open roles apart", () => {
 
 test("board sort puts the strongest score first and leaves blanks last", () => {
   const cards = [
-    card({ id: "a", name: "Zuluware", company: "Zuluware", matchRate: 40, companyFit: 90, lastTouchDate: "2026-12-01T00:00:00.000Z" }),
+    card({ id: "a", name: "Zebra", company: "Zebra", matchRate: 40, companyFit: 90, lastTouchDate: "2026-12-01T00:00:00.000Z" }),
     card({ id: "b", name: "Alpha", company: "Alpha", matchRate: null, companyFit: null, lastTouchDate: "2026-12-03T00:00:00.000Z" }),
     card({ id: "c", name: "Mid", company: "Mid", matchRate: 72, companyFit: 10, lastTouchDate: null, updatedAt: "2026-11-01T00:00:00.000Z" }),
   ];
-  assert.deepEqual(sortBoard(cards, "match").map((item) => item.company), ["Mid", "Zuluware", "Alpha"]);
-  assert.deepEqual(sortBoard(cards, "fit").map((item) => item.company), ["Zuluware", "Mid", "Alpha"]);
-  assert.deepEqual(sortBoard(cards, "name").map((item) => item.company), ["Alpha", "Mid", "Zuluware"]);
-  assert.deepEqual(sortBoard(cards, "activity").map((item) => item.company), ["Alpha", "Zuluware", "Mid"]);
+  assert.deepEqual(sortBoard(cards, "match").map((item) => item.company), ["Mid", "Zebra", "Alpha"]);
+  assert.deepEqual(sortBoard(cards, "fit").map((item) => item.company), ["Zebra", "Mid", "Alpha"]);
+  assert.deepEqual(sortBoard(cards, "name").map((item) => item.company), ["Alpha", "Mid", "Zebra"]);
+  assert.deepEqual(sortBoard(cards, "activity").map((item) => item.company), ["Alpha", "Zebra", "Mid"]);
 });
 
 test("the lead column sorts by lead score and leaves low confidence last", () => {

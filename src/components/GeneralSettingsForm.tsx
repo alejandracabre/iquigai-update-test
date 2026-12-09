@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { saveGeneralSettings } from "@/app/actions/general";
-import { errorText } from "@/lib/error-text";
 
 export function GeneralSettingsForm({
   crmName,
@@ -29,7 +28,7 @@ export function GeneralSettingsForm({
       setStatus("Saved.");
       router.refresh();
     } catch (caught) {
-      setStatus(errorText(caught, "Couldn't save these settings."));
+      setStatus(caught instanceof Error ? caught.message : "Couldn't save these settings.");
     } finally {
       setPending(false);
     }

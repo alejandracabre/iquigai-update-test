@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { parseAliases } from "@/lib/aliases";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
-import { cardView, foldCompanyInto, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { MERGE_FIELDS, pairKey, type MergeField } from "@/lib/duplicates";
 import { forwardStep } from "@/lib/steps";
@@ -37,11 +36,6 @@ type Snapshot = {
   moved: { model: string; id: string }[];
   removed: { model: string; data: Row }[];
   created: { model: string; id: string }[];
-  // The kept card's company before the merge. Set when the merge changed it.
-  keepCompany?: Row;
-  // The dropped card's company, when it was a different company. The merge
-  // folds it into the kept company and deletes it; undo puts it back.
-  dropCompany?: Row;
 };
 
 export async function mergeDuplicates(input: {
@@ -53,45 +47,30 @@ export async function mergeDuplicates(input: {
 }): Promise<{ logId: string; keepId: string; dropId: string; keepName: string; dropName: string }> {
   assertLocalWriteAllowed();
   if (!input.keepId || !input.dropId || input.keepId === input.dropId) throw new Error("Pick two different cards.");
-  const [keepRow, dropRow] = await Promise.all([
-    db.record.findUnique({ where: { id: input.keepId }, include: { org: true } }),
-    db.record.findUnique({ where: { id: input.dropId }, include: { org: true } }),
+  const [keep, drop] = await Promise.all([
+    db.record.findUnique({ where: { id: input.keepId } }),
+    db.record.findUnique({ where: { id: input.dropId } }),
   ]);
-  if (!keepRow || !dropRow) throw new Error("Record not found");
-  const keep = cardView(keepRow);
-  const drop = cardView(dropRow);
-  const twoCompanies = keepRow.companyId !== dropRow.companyId;
+  if (!keep || !drop) throw new Error("Record not found");
   if (keep.pipeline !== drop.pipeline && !input.allowCrossPipeline) {
     throw new Error("These cards are in different pipelines. Confirm that before merging.");
   }
   const choices = new Map(input.choices.filter((choice) => isMergeField(choice.field)).map((choice) => [choice.field, choice.use]));
-  const { org: keepOrg, ...keepCard } = keepRow;
-  const { org: dropOrg, ...dropCard } = dropRow;
-  const snapshot: Snapshot = {
-    keep: plain(keepCard),
-    drop: plain(dropCard),
-    moved: [],
-    removed: [],
-    created: [],
-    keepCompany: plain(keepOrg),
-    ...(twoCompanies ? { dropCompany: plain(dropOrg) } : {}),
-  };
+  const snapshot: Snapshot = { keep: plain(keep), drop: plain(drop), moved: [], removed: [], created: [] };
   const reopen = Boolean(input.reopen && keep.stage === "Lead" && (drop.stage === "Discarded" || drop.stage === "Lost"));
   const log = await db.$transaction(async (tx) => {
     await moveSimple(tx.touch, "touch", keep.id, drop.id, snapshot);
     await moveSimple(tx.task, "task", keep.id, drop.id, snapshot);
     await moveSimple(tx.suggestion, "suggestion", keep.id, drop.id, snapshot);
     await moveContacts(tx, keep.id, drop.id, snapshot);
-    await movePersonLinks(tx, keep.id, drop.id, snapshot);
     await moveRounds(tx, keep.id, drop.id, snapshot);
     await moveJourney(tx, keep.id, drop.id, snapshot);
     await movePostings(tx, keep.id, drop.id, snapshot);
+    await moveAlerts(tx, keep.id, drop.id, snapshot);
     await moveFollowUps(tx, keep.id, drop.id, snapshot);
     await moveCalendar(tx, keep.id, drop.id, snapshot);
     await moveOffer(tx, keep.id, drop.id, snapshot);
-    await moveSimple(tx.draft, "draft", keep.id, drop.id, snapshot);
-    if (twoCompanies) await foldCompany(tx, keepRow.companyId, dropRow.companyId, drop.id, snapshot);
-    await updateCard(keep.id, mergedFields(keep, drop, choices), tx);
+    await tx.record.update({ where: { id: keep.id }, data: mergedFields(keep, drop, choices) as never });
     if (reopen) {
       const now = new Date();
       const touch = await tx.touch.create({
@@ -101,7 +80,6 @@ export async function mergeDuplicates(input: {
       await tx.record.update({ where: { id: keep.id }, data: { lastTouchDate: now } });
     }
     await tx.record.delete({ where: { id: drop.id } });
-    if (twoCompanies) await tx.company.delete({ where: { id: dropRow.companyId } });
     return tx.mergeLog.create({
       data: {
         keepId: keep.id,
@@ -145,23 +123,13 @@ export async function undoDuplicateMerge(logId: string) {
     for (const item of snapshot.created ?? []) {
       if (item.model === "touch") await tx.touch.deleteMany({ where: { id: item.id } });
     }
-    if (snapshot.dropCompany) await tx.company.create({ data: revive(snapshot.dropCompany) as never });
-    if (snapshot.keepCompany) {
-      const companyData = revive(snapshot.keepCompany);
-      const companyId = String(companyData.id);
-      delete companyData.id;
-      delete companyData.createdAt;
-      delete companyData.updatedAt;
-      await tx.company.update({ where: { id: companyId }, data: companyData as never });
-    }
     const keepData = revive(snapshot.keep);
     delete keepData.id;
     delete keepData.createdAt;
     delete keepData.updatedAt;
     await tx.record.update({ where: { id: log.keepId }, data: keepData as never });
     await tx.record.create({ data: revive(snapshot.drop) as never });
-    const dropCompanyId = snapshot.dropCompany ? String(snapshot.dropCompany.id) : null;
-    for (const item of snapshot.moved) await assign(tx, item.model, item.id, log.dropId, dropCompanyId);
+    for (const item of snapshot.moved) await assign(tx, item.model, item.id, log.dropId);
     for (const item of snapshot.removed) await createRow(tx, item.model, revive(item.data));
     await tx.mergeLog.update({ where: { id: log.id }, data: { undoneAt: new Date() } });
   });
@@ -195,21 +163,6 @@ async function moveContacts(tx: Tx, keepId: string, dropId: string, snapshot: Sn
     }
     snapshot.moved.push({ model: "contact", id: contact.id });
     await tx.contact.update({ where: { id: contact.id }, data: { recordId: keepId } });
-  }
-}
-
-async function movePersonLinks(tx: Tx, keepId: string, dropId: string, snapshot: Snapshot) {
-  const kept = await tx.personLink.findMany({ where: { recordId: keepId }, select: { personId: true } });
-  const people = new Set(kept.map((item) => item.personId));
-  const dropped = await tx.personLink.findMany({ where: { recordId: dropId } });
-  for (const link of dropped) {
-    if (people.has(link.personId)) {
-      snapshot.removed.push({ model: "personLink", data: plain(link) });
-      await tx.personLink.delete({ where: { id: link.id } });
-      continue;
-    }
-    snapshot.moved.push({ model: "personLink", id: link.id });
-    await tx.personLink.update({ where: { id: link.id }, data: { recordId: keepId } });
   }
 }
 
@@ -252,17 +205,19 @@ async function movePostings(tx: Tx, keepId: string, dropId: string, snapshot: Sn
   }
 }
 
-// Folds the dropped card's company into the kept one: its other cards,
-// contacts and role alerts move over. The company row itself is deleted after
-// the dropped card is gone.
-async function foldCompany(tx: Tx, keepCompanyId: string, dropCompanyId: string, dropId: string, snapshot: Snapshot) {
-  const moved = await foldCompanyInto(tx, keepCompanyId, dropCompanyId);
-  // The dropped card is recreated with its old company on undo, so only the
-  // other cards are recorded as moved.
-  for (const id of moved.cards) if (id !== dropId) snapshot.moved.push({ model: "companyRecord", id });
-  for (const id of moved.people) snapshot.moved.push({ model: "companyPerson", id });
-  for (const id of moved.movedAlerts) snapshot.moved.push({ model: "roleAlert", id });
-  for (const data of moved.removedAlerts) snapshot.removed.push({ model: "roleAlert", data });
+async function moveAlerts(tx: Tx, keepId: string, dropId: string, snapshot: Snapshot) {
+  const kept = await tx.roleAlert.findMany({ where: { recordId: keepId }, select: { url: true } });
+  const urls = new Set(kept.map((item) => item.url));
+  const dropped = await tx.roleAlert.findMany({ where: { recordId: dropId } });
+  for (const alert of dropped) {
+    if (urls.has(alert.url)) {
+      snapshot.removed.push({ model: "roleAlert", data: plain(alert) });
+      await tx.roleAlert.delete({ where: { id: alert.id } });
+      continue;
+    }
+    snapshot.moved.push({ model: "roleAlert", id: alert.id });
+    await tx.roleAlert.update({ where: { id: alert.id }, data: { recordId: keepId } });
+  }
 }
 
 async function moveFollowUps(tx: Tx, keepId: string, dropId: string, snapshot: Snapshot) {
@@ -379,28 +334,17 @@ function revive(value: Row): Row {
 }
 
 type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
-type RowRecord = ReturnType<typeof cardView<NonNullable<Awaited<ReturnType<typeof db.record.findUnique<{ where: { id: string }; include: { org: true } }>>>>>>;
+type RowRecord = NonNullable<Awaited<ReturnType<typeof db.record.findUnique>>>;
 
-async function assign(tx: Tx, model: string, id: string, recordId: string, dropCompanyId: string | null = null) {
-  if (model === "companyRecord" || model === "companyPerson" || model === "roleAlert") {
-    if (!dropCompanyId) return;
-    if (model === "companyRecord") await tx.record.update({ where: { id }, data: { companyId: dropCompanyId } });
-    else if (model === "companyPerson") await tx.person.update({ where: { id }, data: { companyId: dropCompanyId } });
-    else await tx.roleAlert.update({ where: { id }, data: { companyId: dropCompanyId } });
-    return;
-  }
-  if (model === "draft") {
-    await tx.draft.update({ where: { id }, data: { recordId } });
-    return;
-  }
+async function assign(tx: Tx, model: string, id: string, recordId: string) {
   if (model === "touch") await tx.touch.update({ where: { id }, data: { recordId } });
   else if (model === "task") await tx.task.update({ where: { id }, data: { recordId } });
   else if (model === "suggestion") await tx.suggestion.update({ where: { id }, data: { recordId } });
   else if (model === "contact") await tx.contact.update({ where: { id }, data: { recordId } });
-  else if (model === "personLink") await tx.personLink.update({ where: { id }, data: { recordId } });
   else if (model === "interviewRound") await tx.interviewRound.update({ where: { id }, data: { recordId } });
   else if (model === "journeyStep") await tx.journeyStep.update({ where: { id }, data: { recordId } });
   else if (model === "jobDescription") await tx.jobDescription.update({ where: { id }, data: { recordId } });
+  else if (model === "roleAlert") await tx.roleAlert.update({ where: { id }, data: { recordId } });
   else if (model === "followUpDismissal") await tx.followUpDismissal.update({ where: { id }, data: { recordId } });
   else if (model === "calendarFollowUp") await tx.calendarFollowUp.update({ where: { id }, data: { recordId } });
   else if (model === "offer") await tx.offer.update({ where: { id }, data: { recordId } });
@@ -417,7 +361,6 @@ async function createRow(tx: Tx, model: string, data: Row) {
   }
   const row = data as never;
   if (model === "contact") await tx.contact.create({ data: row });
-  else if (model === "personLink") await tx.personLink.create({ data: row });
   else if (model === "jobDescription") await tx.jobDescription.create({ data: row });
   else if (model === "roleAlert") await tx.roleAlert.create({ data: row });
   else if (model === "followUpDismissal") await tx.followUpDismissal.create({ data: row });

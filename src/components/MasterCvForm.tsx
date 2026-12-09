@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { saveMasterCv } from "@/app/actions/match";
-import { errorText } from "@/lib/error-text";
 
 export function MasterCvForm({ initial }: { initial: string }) {
   const [text, setText] = useState(initial);
@@ -14,7 +13,7 @@ export function MasterCvForm({ initial }: { initial: string }) {
     if (!file) return;
     const name = file.name.toLowerCase();
     if (!name.endsWith(".txt") && !name.endsWith(".md")) {
-      setError("Upload a .txt or .md file, or paste the text.");
+      setError("Upload a .txt or .md file, or paste the CV text.");
       return;
     }
     setText(await file.text());
@@ -29,7 +28,7 @@ export function MasterCvForm({ initial }: { initial: string }) {
       await saveMasterCv(text);
       setSaved(true);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't save the Master CV."));
+      setError(caught instanceof Error ? caught.message : "Couldn't save the CV.");
     } finally {
       setPending(false);
     }
@@ -37,13 +36,10 @@ export function MasterCvForm({ initial }: { initial: string }) {
 
   return (
     <div className="flex flex-col gap-2 px-3 py-3 text-sm">
-      <p className="text-ink-muted">
-        Your complete CV, not the polished one. Everything you&apos;ve done, your must-haves and your deal breakers, with no length limit. Your AI reads
-        it before scoring a role, drafting a message, or tailoring a CV for each role. For your AI only. Never apply with it.
-      </p>
+      <p className="text-ink-muted">Used to score a role. Nothing here is sent until you score a card.</p>
       <textarea aria-label="Master CV" value={text} rows={8} onChange={(event) => setText(event.target.value)} className="rounded-lg border border-line bg-card px-2 py-2" />
       <div className="flex flex-wrap items-center gap-2">
-        <input aria-label="Upload Master CV text" type="file" accept=".txt,.md,text/plain" onChange={(event) => void onFile(event.target.files?.[0])} />
+        <input aria-label="Upload CV text" type="file" accept=".txt,.md,text/plain" onChange={(event) => void onFile(event.target.files?.[0])} />
         <button type="button" disabled={pending} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent disabled:opacity-60" onClick={() => void save()}>
           {pending ? "Saving..." : "Save"}
         </button>

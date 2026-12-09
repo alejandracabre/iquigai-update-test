@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { completeFollowUp, snoozeFollowUp } from "@/app/actions/follow-ups";
 import { GmailDraftButtons } from "@/components/GmailDraftButtons";
-import { errorText } from "@/lib/error-text";
 
 export type TodayItem = {
   recordId: string;
@@ -36,7 +35,7 @@ export function TodayList({ items }: { items: TodayItem[] }) {
       await action();
       setSnoozeKey(null);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't update that follow-up."));
+      setError(caught instanceof Error ? caught.message : "Couldn't update that follow-up.");
     } finally {
       setPending(false);
     }

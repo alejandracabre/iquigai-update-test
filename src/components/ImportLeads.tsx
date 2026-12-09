@@ -5,7 +5,6 @@ import { commitLeadImport, fillLeadDescriptions, listLeadFiles, previewLeadCsv, 
 import { EnrichFlow } from "@/components/EnrichFlow";
 import { MatchFlow } from "@/components/MatchRate";
 import type { LeadPreview } from "@/lib/jobmcp-import";
-import { errorText } from "@/lib/error-text";
 
 export function ImportLeads({ label = "Import leads" }: { label?: string }) {
   const [open, setOpen] = useState(false);
@@ -39,7 +38,7 @@ export function ImportLeads({ label = "Import leads" }: { label?: string }) {
     try {
       await load(await previewLeadCsv(await file.text()));
     } catch (caught) {
-      setError(errorText(caught, "Couldn't read that file."));
+      setError(caught instanceof Error ? caught.message : "Couldn't read that file.");
     } finally {
       setPending(false);
     }
@@ -51,7 +50,7 @@ export function ImportLeads({ label = "Import leads" }: { label?: string }) {
     try {
       await load(await previewLeadFile(name));
     } catch (caught) {
-      setError(errorText(caught, "Couldn't read that file."));
+      setError(caught instanceof Error ? caught.message : "Couldn't read that file.");
     } finally {
       setPending(false);
     }
@@ -71,7 +70,7 @@ export function ImportLeads({ label = "Import leads" }: { label?: string }) {
       setRecordIds(result.recordIds);
       setPostingIds(result.postingIds);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't import those leads."));
+      setError(caught instanceof Error ? caught.message : "Couldn't import those leads.");
     } finally {
       setPending(false);
     }
@@ -84,7 +83,7 @@ export function ImportLeads({ label = "Import leads" }: { label?: string }) {
       const result = await fillLeadDescriptions(postingIds);
       setSummary((current) => `${current ?? "Imported."} Descriptions filled: ${result.filled}.`);
     } catch (caught) {
-      setError(errorText(caught, "Couldn't fetch those descriptions."));
+      setError(caught instanceof Error ? caught.message : "Couldn't fetch those descriptions.");
     } finally {
       setPending(false);
     }

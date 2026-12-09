@@ -9,6 +9,6 @@ Local work uses the Neon dev branch URL in `.env.local`. Do not pull or use Verc
 
 Never run scripts, migrations, or deletes against the production database unless the user explicitly agrees in that conversation. This includes `prisma migrate deploy`, `prisma db push`, seeds, imports, and one-off scripts.
 
-Before any command that writes data, print the database host it will use and wait if that host is production. The production marker is `CRM_PRODUCTION_HOST` in the environment. If that variable is missing, the write stops and says why, because the script cannot tell a production database from a dev one. Only a Vercel production deploy skips this. Previews still need it. The value for this machine lives in `AGENTS.local.md`, not in committed files.
+Before any command that writes data, print the database host it will use and wait if that host is production. The production marker is `CRM_PRODUCTION_HOST` in the environment. Outside a Vercel deployment, if that variable is missing, the write stops and says why, because the script cannot tell a production database from a dev one. On Vercel the app does not need it. The value for this machine lives in `AGENTS.local.md`, not in committed files.
 
 Do not print passwords, full connection strings, or other secrets. The host is enough.

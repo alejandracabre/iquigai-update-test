@@ -22,4 +22,4 @@ You should get a first reply within 7 days. Once a fix ships, the report can be 
 - One password protects the app. The cookie is httpOnly, Secure, SameSite=Lax, and lasts 30 days. Five wrong passwords lock the form for 15 minutes.
 - Secrets live in environment variables, never in the repository.
 - Gmail access reads mail, applies a label, and saves drafts. There is no code path that sends mail.
-- Scripts, local dev, and Vercel previews refuse to write when `CRM_PRODUCTION_HOST` is missing. Outside Vercel they also print the database host and refuse when it matches. Only a Vercel production deploy writes to its own database without the marker.
+- Outside Vercel, scripts and local dev print the database host and refuse to write when `CRM_PRODUCTION_HOST` is missing or matches it. A Vercel deployment writes to its own database without it.

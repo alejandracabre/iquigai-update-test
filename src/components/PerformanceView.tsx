@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import { undoPipelineMove } from "@/app/actions/records";
 import Link from "next/link";
 import { FunnelChart, Histogram, OutcomesChart, SourceChart, WeekChart } from "@/components/MetricCharts";
@@ -11,7 +10,6 @@ import { JourneyFlowVertical } from "@/components/JourneyFlowVertical";
 import { PhoneNav } from "@/components/PhoneNav";
 import { AppHeader, MainNav } from "@/components/AppHeader";
 import type { BoardCard } from "@/lib/board";
-import { drawerBottomReserve, drawerPhoneNow, subscribeDrawerPhone, toastSpot, toastSpotClass } from "@/lib/toast-rules";
 import { usePipelineLabels, useSecondPipeline } from "@/components/PipelineProvider";
 import { moveDestinationLabel, type PipelineUndo } from "@/lib/pipeline-move";
 import type { QualityReport } from "@/lib/lead-score";
@@ -41,6 +39,7 @@ export function PerformanceView({
   today,
   takeaways,
   overdueCount = 0,
+  googleConnected = false,
   inboxCount = 0,
   quality,
 }: {
@@ -59,23 +58,16 @@ export function PerformanceView({
   today: string;
   takeaways: Record<string, string>;
   overdueCount?: number;
+  googleConnected?: boolean;
   inboxCount?: number;
   quality: QualityReport;
 }) {
   const labels = usePipelineLabels();
   const second = useSecondPipeline();
   const [rows, setRows] = useState(cards);
-  // A refresh (for example after the open card changed elsewhere) brings new cards.
-  const [seenCards, setSeenCards] = useState(cards);
-  if (cards !== seenCards) {
-    setSeenCards(cards);
-    setRows(cards);
-  }
   const [openId, setOpenId] = useState<string | null>(null);
   const [undoToast, setUndoToast] = useState<{ message: string; undo: PipelineUndo; previous: BoardCard[]; moved: BoardCard[] } | null>(null);
   const open = rows.find((card) => card.id === openId) ?? null;
-  const router = useRouter();
-  const drawerPhone = useSyncExternalStore(subscribeDrawerPhone, drawerPhoneNow, () => false);
 
   useEffect(() => {
     if (!undoToast) return;
@@ -87,7 +79,7 @@ export function PerformanceView({
     const previous = rows;
     const moved = rows.map((item) => (item.id === next.id ? next : item));
     setRows(moved);
-    // The card stays open and its header shows the new pipeline.
+    setOpenId(null);
     setUndoToast({ message: `Moved to ${moveDestinationLabel(next.pipeline, labels)}`, undo, previous, moved });
   }
 
@@ -105,7 +97,7 @@ export function PerformanceView({
 
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-4 px-4 pb-24 pt-4 md:pb-4">
-      <AppHeader current="performance" inboxCount={inboxCount} />
+      <AppHeader connected={googleConnected} />
       <MainNav current="performance" inboxCount={inboxCount} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2" role="tablist" aria-label="Performance track">
@@ -190,18 +182,14 @@ export function PerformanceView({
             setRows((current) => current.filter((item) => item.id !== id));
             setOpenId(null);
           }}
-          onStale={() => router.refresh()}
-          bottomReserve={drawerBottomReserve(drawerPhone, Boolean(undoToast))}
         />
       ) : null}
       {undoToast ? (
-        <div className={toastSpotClass(toastSpot(Boolean(open), drawerPhone))}>
-          <div role="status" className="flex items-center gap-3 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent shadow-paper">
-            <span>{undoToast.message}</span>
-            <button type="button" className="cursor-pointer font-semibold underline" onClick={() => void undoLastMove()}>
-              Undo
-            </button>
-          </div>
+        <div role="status" className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-accent px-4 py-2 text-sm text-on-accent md:bottom-4">
+          <span>{undoToast.message}</span>
+          <button type="button" className="cursor-pointer font-semibold underline" onClick={() => void undoLastMove()}>
+            Undo
+          </button>
         </div>
       ) : null}
       <PhoneNav active="performance" overdueCount={overdueCount} inboxCount={inboxCount} />

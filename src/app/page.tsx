@@ -3,9 +3,9 @@ import { connection } from "next/server";
 import { Board } from "@/components/Board";
 import { isPipeline, type Pipeline } from "@/lib/constants";
 import type { BoardCard, BoardPipeline } from "@/lib/board";
-import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { loadDue } from "@/lib/due";
+import { googleConnected } from "@/lib/google";
 import { parseAliases } from "@/lib/aliases";
 import { parseFieldMeta } from "@/lib/enrich";
 import { readTemplates } from "@/lib/journey-store";
@@ -42,13 +42,10 @@ async function BoardPage({
   const startAdd = params.add === "1";
   const startDisqualified = params.disqualified === "1";
   const startSearch = params.search === "1";
-  const startOpenId = typeof params.open === "string" ? params.open : null;
-  const [records, due, inboxCount, templates, dismissals, leadRules] = await Promise.all([
-    db.record
-      .findMany({
+  const [records, due, connected, inboxCount, templates, dismissals, leadRules] = await Promise.all([
+    db.record.findMany({
     include: {
-      org: true,
-      _count: { select: { personLinks: true, interviewRounds: true } },
+      _count: { select: { contacts: true, interviewRounds: true } },
       tasks: { where: { status: { not: "done" } }, select: { id: true } },
       touches: { orderBy: { date: "desc" }, take: 1, select: { date: true, channel: true, summary: true } },
       jobDescriptions: {
@@ -58,16 +55,14 @@ async function BoardPage({
       },
     },
     orderBy: { updatedAt: "desc" },
-      })
-      .then((rows) => rows.map(cardView)),
+    }),
     loadDue(),
+    googleConnected(),
     pendingSuggestionCount(),
     readTemplates(),
     db.duplicateDismissal.findMany({ select: { leftId: true, rightId: true } }),
     loadLeadRules(),
   ]);
-  const sharedBy = new Map<string, number>();
-  for (const record of records) sharedBy.set(record.companyId, (sharedBy.get(record.companyId) ?? 0) + 1);
   const cards: BoardCard[] = records.map((record) => ({
     id: record.id,
     pipeline: record.pipeline as Pipeline,
@@ -77,8 +72,6 @@ async function BoardPage({
     furthestStep: record.furthestStep,
     name: record.name,
     company: record.company,
-    companyId: record.companyId,
-    companyCardCount: sharedBy.get(record.companyId) ?? 1,
     role: record.role,
     remote: record.remote,
     comp: record.comp,
@@ -121,7 +114,6 @@ async function BoardPage({
       })),
     }),
     matchOverride: record.matchOverride,
-    hasJobText: Boolean(record.jobText?.trim()),
     companyFit: record.companyFit,
     pitch: record.pitch,
     hq: record.hq,
@@ -139,7 +131,7 @@ async function BoardPage({
     rolesCheckedAt: record.rolesCheckedAt?.toISOString() ?? null,
     remotePolicy: record.remotePolicy,
     fieldMeta: parseFieldMeta(record.fieldMeta),
-    contactCount: record._count.personLinks,
+    contactCount: record._count.contacts,
     roundCount: record._count.interviewRounds,
     openTaskCount: record.tasks.length,
     aliases: parseAliases(record.aliases),
@@ -149,6 +141,7 @@ async function BoardPage({
     leadVerdict: record.leadVerdict,
     leadReasons: parseLeadReasons(record.leadReasons),
     leadConfidence: record.leadConfidence,
+    drafts: record.drafts,
     ruleFlag:
       record.stage === "Lead"
         ? ruleBreach(
@@ -178,13 +171,13 @@ async function BoardPage({
       startAdd={startAdd}
       startDisqualified={startDisqualified}
       startSearch={startSearch}
-      startOpenId={startOpenId}
       overdueIds={due.overdueIds}
       overdueWhy={overdueNotes(due.items)}
       followUpDue={followUpDates(due.items)}
       templates={templates}
       dismissedPairs={dismissals.map((item) => pairKey(item.leftId, item.rightId))}
       overdueCount={due.overdueCount}
+      googleConnected={connected}
       inboxCount={inboxCount}
     />
   );

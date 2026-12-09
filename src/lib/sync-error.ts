@@ -14,7 +14,6 @@ const PLAIN = new Set([
   "Mail sync did not finish. Try again.",
   "Google could not be reached. Try again.",
   "Calendar access was not granted. Connect Google again.",
-  "Google sign-in expired. Reconnect Google.",
   "The AI key has an extra line in it. Paste the key on its own.",
 ]);
 

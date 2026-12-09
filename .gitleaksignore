@@ -5,10 +5,12 @@
 # prisma/schema.prisma, listed right after "companyLinkedin" in a list of
 # field names. It is not a client ID or any other secret.
 #
-# The first entry covers the current file (gitleaks dir, and any commit).
-# The second covers the v0.1.0 commit, where the line was 186.
+# The first two entries cover the current files (gitleaks dir, and any commit).
+# The last two cover the commits in the private history where they first appeared.
 # If a line moves, gitleaks prints the new fingerprint: check it is still a
 # field name, then update the line number here.
 
-src/app/actions/enrich.ts:linkedin-client-id:193
-719ec5ba0bb86a082cbc0a100430a5daaf9e32c7:src/app/actions/enrich.ts:linkedin-client-id:186
+src/app/actions/enrich.ts:linkedin-client-id:186
+scripts/import-targets.ts:linkedin-client-id:78
+0cc7d12cab9eb440a03b5dc5c199840bff56d0d6:src/app/actions/enrich.ts:linkedin-client-id:186
+2cf64b246eac02e75badf7211fe8b215e1d7e73b:scripts/import-targets.ts:linkedin-client-id:78

@@ -1,18 +1,11 @@
 "use client";
 
 import { logout } from "@/app/actions/auth";
-import { LogoutIcon } from "@/components/HeaderIcons";
 
 export function LogoutButton() {
   return (
-    <button
-      type="button"
-      className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-muted hover:bg-divider hover:text-ink"
-      aria-label="Log out"
-      title="Log out"
-      onClick={() => void signOut()}
-    >
-      <LogoutIcon />
+    <button type="button" className="cursor-pointer text-sm text-ink-muted hover:text-accent" onClick={() => void signOut()}>
+      Log out
     </button>
   );
 }
