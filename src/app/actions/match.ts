@@ -4,15 +4,17 @@ import { revalidatePath } from "next/cache";
 import { quoteAiSpend, recordAiRun } from "@/lib/ai-spend";
 import { addUsageInto, costFromUsage, emptyUsage } from "@/lib/ai-prices";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { displayCompany } from "@/lib/card-links";
 import { chooseCardScore, jobDescriptionText, matchIsStale, passesCheapMatch, readStringList, scoreIsFresh, textKey, type ScoringFilter } from "@/lib/match";
 import { readScoringFilter } from "@/lib/scoring-filter";
 import { scoreRole } from "@/lib/match-ai";
+import { fetchJobPost, httpFetcher } from "@/lib/job-post-fetch";
 
 export async function loadMatch(recordId: string) {
   const [record, cv, postings] = await Promise.all([
-    db.record.findUnique({ where: { id: recordId } }),
+    db.record.findUnique({ where: { id: recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null)),
     db.masterCv.findUnique({ where: { id: 1 } }),
     db.jobDescription.findMany({
       where: { recordId },
@@ -33,8 +35,11 @@ export async function loadMatch(recordId: string) {
     missing: chosen ? readStringList(chosen.matchMissing) : readStringList(record.matchMissing),
     cost: chosen?.matchCostUsd ?? null,
     override: record.matchOverride,
+    matchedAt: record.matchedAt?.toISOString() ?? null,
+    // A number typed by hand is never out of date. A match saved by an AI
+    // tool (set_match_score) is, when the CV or the description changes.
     stale: matchIsStale({
-      scored: record.matchRate != null && !record.matchOverride,
+      scored: record.matchRate != null && (!record.matchOverride || record.matchedAt != null),
       matchCvAt: record.matchCvAt?.toISOString() ?? null,
       matchJdKey: record.matchJdKey,
       cvUpdatedAt,
@@ -59,7 +64,7 @@ function chosenPosting(
 export async function saveMasterCv(text: string) {
   assertLocalWriteAllowed();
   const clean = text.replace(/\u0000/g, "").trim();
-  if (clean.length < 40) throw new Error("Paste more of the CV. A few lines is not enough to score against.");
+  if (clean.length < 40) throw new Error("Paste more of your Master CV. A few lines is not enough to score against.");
   await db.masterCv.upsert({ where: { id: 1 }, create: { id: 1, text: clean }, update: { text: clean } });
   revalidatePath("/settings");
 }
@@ -77,8 +82,8 @@ export async function saveJobText(recordId: string, text: string) {
     select: { jobPostUrl: true, jobDescriptions: { select: { id: true, url: true, matchTextKey: true } } },
   });
   await db.record.update({ where: { id: recordId }, data: { jobText: clean || null } });
-  const url = record?.jobPostUrl?.trim();
-  const posting = url ? record?.jobDescriptions.find((item) => item.url === url) : null;
+  const url = record?.jobPostUrl?.trim() || pastedUrl(recordId);
+  const posting = record?.jobDescriptions.find((item) => item.url === url) ?? null;
   if (posting && textKey(clean) !== posting.matchTextKey) {
     await db.jobDescription.update({
       where: { id: posting.id },
@@ -89,12 +94,27 @@ export async function saveJobText(recordId: string, text: string) {
   revalidatePath("/");
 }
 
+// "Get job description": read the job post link and save the text. When the
+// link was edited and not saved yet, the new link is saved too.
+export async function getJobDescription(recordId: string, url: string): Promise<{ ok: true; words: number; source: string } | { ok: false; reason: string }> {
+  assertLocalWriteAllowed();
+  const link = url.trim();
+  if (!link) return { ok: false, reason: "Add the job post link first." };
+  const result = await fetchJobPost(link, httpFetcher);
+  if (!result.ok) return result;
+  const record = await db.record.findUnique({ where: { id: recordId }, select: { jobPostUrl: true } });
+  if (!record) throw new Error("Record not found");
+  if (record.jobPostUrl?.trim() !== link) await db.record.update({ where: { id: recordId }, data: { jobPostUrl: link } });
+  await saveJobText(recordId, result.text);
+  return { ok: true, words: result.text.split(/\s+/).filter(Boolean).length, source: result.source };
+}
+
 export async function saveMatchOverride(recordId: string, score: number | null) {
   assertLocalWriteAllowed();
   if (score != null && (!Number.isInteger(score) || score < 0 || score > 100)) throw new Error("Match rate is a whole number from 0 to 100.");
   await db.record.update({
     where: { id: recordId },
-    data: { matchOverride: score != null, ...(score != null ? { matchRate: score } : {}) },
+    data: { matchOverride: score != null, ...(score != null ? { matchRate: score, matchedAt: null } : {}) },
   });
   const matchRate = score != null ? score : await refreshCardScore(recordId);
   revalidatePath("/");
@@ -127,8 +147,8 @@ export async function pendingMatches(ids: string[], force = false) {
   for (const id of unique) {
     const record = await db.record.findUnique({
       where: { id },
-      select: { company: true, name: true, role: true, jobPostUrl: true, jobText: true, remotePolicy: true, jobDescriptions: true },
-    });
+      select: { name: true, role: true, jobPostUrl: true, jobText: true, jobDescriptions: true , org: true },
+    }).then((found) => (found ? cardView(found) : null));
     if (!record || !cvUpdatedAt) continue;
     const company = displayCompany({ company: record.company, name: record.name }).title;
     const tracked = record.jobPostUrl?.trim();
@@ -137,7 +157,9 @@ export async function pendingMatches(ids: string[], force = false) {
       rows.push({ recordId: id, postingId: posting.id, company });
     }
     const pasted = record.jobText?.replace(/\s+/g, " ").trim() ?? "";
-    if (tracked && pasted.length >= 40 && !record.jobDescriptions.some((posting) => posting.url === tracked)) {
+    // A pasted description is matched too when the card has no job post link.
+    const pasteKey = tracked || pastedUrl(id);
+    if (pasted.length >= 40 && !record.jobDescriptions.some((posting) => posting.url === pasteKey)) {
       if (passesCheapMatch({ title: record.role ?? "", remote: null, location: record.remotePolicy }, filter)) {
         rows.push({ recordId: id, postingId: `paste:${id}`, company });
       }
@@ -151,8 +173,8 @@ export async function scorePosting(recordId: string, postingId: string, force = 
   const quote = await quoteAiSpend("lead-score", 1);
   if (quote.blocked) throw new Error(quote.blocked);
   const cv = await db.masterCv.findUnique({ where: { id: 1 } });
-  if (!cv?.text.trim()) throw new Error("Add a master CV in Settings first.");
-  const record = await db.record.findUnique({ where: { id: recordId } });
+  if (!cv?.text.trim()) throw new Error("Add your Master CV in Settings first.");
+  const record = await db.record.findUnique({ where: { id: recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null));
   if (!record) throw new Error("Record not found");
   const posting = await ensurePosting(record, postingId);
   if (!posting) throw new Error("That role is not on this card.");
@@ -191,6 +213,7 @@ export async function scorePosting(recordId: string, postingId: string, force = 
       },
     });
     const matchRate = await refreshCardScore(recordId);
+    await db.record.update({ where: { id: recordId }, data: { matchedAt: new Date() } });
     await recordAiRun({ kind: "lead-score", items: 1, costUsd: cost, note: company });
     revalidatePath("/");
     return { id: recordId, postingId: posting.id, company, score: scored.score.score, cost, matchRate, error: null as string | null };
@@ -277,6 +300,11 @@ function eligiblePostings(
   });
 }
 
+// The key for a pasted description on a card with no job post link.
+function pastedUrl(recordId: string): string {
+  return `paste:${recordId}`;
+}
+
 async function ensurePosting(
   record: {
     id: string;
@@ -292,8 +320,8 @@ async function ensurePosting(
   const existing = await db.jobDescription.findFirst({ where: { id: postingId, recordId: record.id } });
   if (existing) return existing;
   const pasted = record.jobText?.replace(/\s+/g, " ").trim() ?? "";
-  const url = record.jobPostUrl?.trim();
-  if (!url || pasted.length < 40 || postingId !== `paste:${record.id}`) return null;
+  const url = record.jobPostUrl?.trim() || pastedUrl(record.id);
+  if (pasted.length < 40 || postingId !== `paste:${record.id}`) return null;
   return db.jobDescription.upsert({
     where: { recordId_url: { recordId: record.id, url } },
     create: {

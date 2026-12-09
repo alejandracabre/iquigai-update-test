@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { quoteAiSpend, recordAiRun } from "@/lib/ai-spend";
 import { costFromUsage } from "@/lib/ai-prices";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { cardView, companyJobPostUrls, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { displayCompany } from "@/lib/card-links";
 import { checkCompanyRoles, describePostings, fetchCareersPage } from "@/lib/roles-check";
@@ -24,18 +25,19 @@ export async function loadNewRoles() {
 }
 
 export async function checkPmRoles(recordId: string, boardUrl?: string) {
-  const record = await db.record.findUnique({ where: { id: recordId } });
+  const record = await db.record.findUnique({ where: { id: recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null));
   if (!record) throw new Error("Record not found");
   const company = displayCompany({ company: record.company, name: record.name }).title;
   const pasted = boardUrl !== undefined ? boardUrl.trim() : (record.jobBoardUrl ?? "");
-  if (!record.website?.trim() && !pasted) {
+  const jobPostUrls = await companyJobPostUrls(record.companyId);
+  if (!record.website?.trim() && !pasted && !jobPostUrls.length) {
     return { needsWebsite: true as const, needsReading: false as const, quote: null, patch: null, message: "Add a website first, or enrich the company." };
   }
   if (boardUrl !== undefined && pasted !== (record.jobBoardUrl ?? "")) {
     assertLocalWriteAllowed();
-    await db.record.update({ where: { id: record.id }, data: { jobBoardUrl: pasted || null } });
+    await updateCard(record.id, { jobBoardUrl: pasted || null });
   }
-  const check = await checkCompanyRoles({ website: record.website, company, boardUrl: pasted || null });
+  const check = await checkCompanyRoles({ website: record.website, company, boardUrl: pasted || null, jobPostUrls });
   if (check.status === "error") throw new Error(check.message ?? "The website did not load.");
   if (check.status === "needs-reading") {
     const quote = await quoteAiSpend("roles", 1);
@@ -49,10 +51,10 @@ export async function readPmRoles(recordId: string) {
   assertLocalWriteAllowed();
   const quote = await quoteAiSpend("roles", 1);
   if (quote.blocked) throw new Error(quote.blocked);
-  const record = await db.record.findUnique({ where: { id: recordId } });
+  const record = await db.record.findUnique({ where: { id: recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null));
   if (!record) throw new Error("Record not found");
   const company = displayCompany({ company: record.company, name: record.name }).title;
-  const check = await checkCompanyRoles({ website: record.website, company, boardUrl: record.jobBoardUrl });
+  const check = await checkCompanyRoles({ website: record.website, company, boardUrl: record.jobBoardUrl, jobPostUrls: await companyJobPostUrls(record.companyId) });
   if (check.status !== "needs-reading" || !check.careersUrl) throw new Error("This careers page can be read without AI.");
   const page = await fetchCareersPage(check.careersUrl);
   if (!page) throw new Error("The careers page did not load.");
@@ -75,23 +77,21 @@ export async function readPmRoles(recordId: string) {
 export async function createRoleCard(recordId: string, url: string) {
   assertLocalWriteAllowed();
   const [parent, posting] = await Promise.all([
-    db.record.findUnique({ where: { id: recordId } }),
+    db.record.findUnique({ where: { id: recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null)),
     db.jobDescription.findFirst({ where: { recordId, url } }),
   ]);
   if (!parent || !posting) throw new Error("That role is not on this card.");
   const existing = await db.record.findFirst({ where: { jobPostUrl: url } });
   if (existing) return { id: existing.id, created: false };
-  const company = parent.company || parent.name;
+  // A role at the same company joins the parent's company.
   const created = await db.record.create({
     data: {
       pipeline: "job",
       stage: "Lead",
-      name: company,
-      company,
+      name: parent.company,
+      companyId: parent.companyId,
       role: posting.title,
-      website: parent.website,
       jobPostUrl: posting.url,
-      openRolesUrl: parent.careersUrl ?? parent.openRolesUrl,
     },
   });
   revalidatePath("/");

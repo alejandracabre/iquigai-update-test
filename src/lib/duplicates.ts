@@ -36,6 +36,7 @@ export type DuplicateMember = {
   stage: string;
   name: string;
   company: string | null;
+  role: string | null;
   website: string | null;
   companyLinkedin: string | null;
   aliases: string[];
@@ -73,6 +74,17 @@ export function nameKey(value: string | null | undefined): string | null {
   if (tokens.length === 1 && SUFFIXES.has(tokens[0] ?? "")) return null;
   const key = tokens.join("");
   return key.length >= 3 ? key : null;
+}
+
+// Role text for duplicate checks: case, spacing and punctuation do not count.
+// An empty role is its own value, so two cards with no role still match.
+export function roleKey(value: string | null | undefined): string {
+  return (value ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 }
 
 export function siteKey(value: string | null | undefined): string | null {
@@ -156,12 +168,17 @@ export function duplicateGroups(records: DuplicateMember[], dismissed: Iterable<
     }
   }
 
+  // Cards that share a company are not duplicates by themselves. A pair is a
+  // possible duplicate only when the company matches AND the pipeline matches
+  // AND the role matches (or both cards have no role).
   const buckets = new Map<string, { id: string; reason: string }[]>();
   for (const record of records) {
+    const scope = `${record.pipeline}|${roleKey(record.role)}|`;
     for (const item of identityKeys(record)) {
-      const list = buckets.get(item.key) ?? [];
+      const key = scope + item.key;
+      const list = buckets.get(key) ?? [];
       list.push({ id: record.id, reason: item.reason });
-      buckets.set(item.key, list);
+      buckets.set(key, list);
     }
   }
   for (const list of buckets.values()) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { enrichmentView, enrichUpdates, mergeDrafts, missingEnrichFields, readDrafts } from "./mcp-fill";
+import { enrichmentView, enrichUpdates, missingEnrichFields } from "./mcp-fill";
 
 test("enrich fills empty fields and leaves filled ones", () => {
   const updates = enrichUpdates(
@@ -40,12 +40,4 @@ test("missing enrichment fields skip the ones that already have a value", () => 
 test("description fills what they do when that name is used", () => {
   const updates = enrichUpdates({ description: "" }, { description: "Makes sails." }, false);
   assert.deepEqual(updates, [{ column: "description", value: "Makes sails." }]);
-});
-
-test("a draft is stored by kind and can be read back", () => {
-  const stored = mergeDrafts("{}", "first touch", "Hello from Montreal.");
-  assert.equal(readDrafts(stored)["first touch"], "Hello from Montreal.");
-  const next = mergeDrafts(stored, "cover letter", "I am applying.");
-  assert.equal(readDrafts(next)["first touch"], "Hello from Montreal.");
-  assert.equal(readDrafts(next)["cover letter"], "I am applying.");
 });

@@ -31,7 +31,9 @@ import { loadDue } from "@/lib/due";
 import { gmailAddress } from "@/lib/gmail-api";
 import { readTemplates } from "@/lib/journey-store";
 import { DEFAULT_SCORE_PLACES, DEFAULT_SCORE_TITLES, scoringLines } from "@/lib/match";
-import { GOOGLE_SCOPES, GOOGLE_SCOPE_LABELS, googleConfigured } from "@/lib/google";
+import { GOOGLE_SCOPES, GOOGLE_SCOPE_LABELS } from "@/lib/google";
+import { googleCredentials } from "@/lib/google-credentials";
+import { googleCallbackUrl } from "@/lib/public-url";
 import { googleAccessToken } from "@/lib/google-auth";
 import { pendingSuggestionCount } from "@/lib/inbox";
 import { likeLines, suggestRules } from "@/lib/lead-rules";
@@ -71,7 +73,7 @@ async function SettingsPage({
   const notice = typeof params.google === "string" ? params.google : null;
   const items = typeof params.items === "string" ? params.items : null;
   const cost = typeof params.cost === "string" ? params.cost : null;
-  const [rules, settings, due, google, sync, inboxCount, spend, aiRuns, templates, masterCv] = await Promise.all([
+  const [rules, settings, due, google, sync, inboxCount, spend, aiRuns, templates, masterCv, googleClient] = await Promise.all([
     db.followUpRule.findMany({ orderBy: [{ pipeline: "asc" }, { stage: "asc" }, { days: "asc" }] }),
     db.notificationSetting.findUnique({ where: { id: 1 } }),
     loadDue(),
@@ -103,6 +105,7 @@ async function SettingsPage({
     db.aiRun.findMany({ orderBy: { createdAt: "desc" }, take: 40 }),
     readTemplates(),
     db.masterCv.findUnique({ where: { id: 1 } }),
+    googleCredentials(),
   ]);
   const [merges, databaseBytes, pipelines, demoCount, general] = await Promise.all([
     db.mergeLog.findMany({ orderBy: { createdAt: "desc" }, take: 20 }),
@@ -123,7 +126,7 @@ async function SettingsPage({
   }));
   return (
     <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-3 px-4 pb-24 pt-4 md:pb-4" style={{ maxWidth: 760 }}>
-      <AppHeader connected={google !== null} />
+      <AppHeader inboxCount={inboxCount} />
       <MainNav inboxCount={inboxCount} />
       <div className="flex flex-col gap-2">
         <SettingsPanel id="general" title="General">
@@ -131,7 +134,9 @@ async function SettingsPage({
         </SettingsPanel>
         <SettingsPanel id="connections" title="Connections" defaultOpen>
           <GoogleConnection
-            configured={googleConfigured()}
+            configured={googleClient !== null}
+            clientSource={googleClient?.source ?? null}
+            redirectUri={crmConfig().publicUrl ? googleCallbackUrl() : ""}
             connected={google !== null}
             email={account.email}
             notice={notice}
@@ -156,7 +161,7 @@ async function SettingsPage({
         </SettingsPanel>
         <SettingsPanel id="mcp" title="AI connections">
           <McpConnections
-            connectorUrl={mcpDiscovery(crmConfig().publicUrl).resource}
+            connectorUrl={crmConfig().publicUrl ? mcpDiscovery(crmConfig().publicUrl).resource : ""}
             activity={(await listMcpActivity()).map((item) => ({
               id: item.id,
               summary: item.summary,

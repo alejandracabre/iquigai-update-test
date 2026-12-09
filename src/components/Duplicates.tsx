@@ -8,6 +8,7 @@ import type { Pipeline } from "@/lib/constants";
 import { closedLeadChoice, fieldConflicts, type DuplicateGroup, type FieldConflict } from "@/lib/duplicates";
 import { displayCompany } from "@/lib/card-links";
 import type { BoardCard } from "@/lib/board";
+import { errorText } from "@/lib/error-text";
 
 export function Duplicates({
   records,
@@ -111,7 +112,7 @@ function UndoButton({ logId, onDone }: { logId: string; onDone: () => void }) {
               router.refresh();
               onDone();
             })
-            .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "Couldn't undo that merge."));
+            .catch((caught: unknown) => setError(errorText(caught, "Couldn't undo that merge.")));
         }}
       >
         Undo
@@ -179,7 +180,7 @@ function MergeDialog({
       const key = await dismissDuplicate(left, right);
       onDismissed(key);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save that.");
+      setError(errorText(caught, "Couldn't save that."));
       setPending(false);
     }
   }
@@ -199,7 +200,7 @@ function MergeDialog({
       router.refresh();
       onMerged(result);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't merge those cards.");
+      setError(errorText(caught, "Couldn't merge those cards."));
     } finally {
       setPending(false);
     }

@@ -6,7 +6,13 @@ const actors = new AsyncLocalStorage<{ id: string; name: string }>();
 const noted = new AsyncLocalStorage<McpNotes>();
 
 export function emptyMcpNotes(): McpNotes {
-  return { draftIds: [], suggestions: [], contacts: [] };
+  return { draftIds: [], appDraftIds: [], suggestions: [], contacts: [], people: [] };
+}
+
+// A draft saved in the app's Draft table. Undo deletes it.
+export function noteMcpAppDraft(id: string): void {
+  const notes = noted.getStore();
+  if (notes && id) notes.appDraftIds.push(id);
 }
 
 export function noteMcpDraft(id: string): void {
@@ -24,7 +30,12 @@ export function noteMcpContact(contact: ContactUndo): void {
   if (notes) notes.contacts.push(contact);
 }
 
-const DATE_FIELDS = new Set(["nextStepDate", "lastTouchDate", "stageEnteredAt", "disqualifiedAt", "fundingDate"]);
+export function noteMcpPerson(person: PersonUndo): void {
+  const notes = noted.getStore();
+  if (notes) notes.people.push(person);
+}
+
+const DATE_FIELDS = new Set(["nextStepDate", "lastTouchDate", "stageEnteredAt", "disqualifiedAt", "fundingDate", "leadScoredAt"]);
 
 const FIELD_NAMES = [
   "pipeline",
@@ -53,6 +64,12 @@ const FIELD_NAMES = [
   "leadVerdict",
   "leadReasons",
   "leadConfidence",
+  "leadScoredAt",
+  "leadScoredBy",
+  "leadScorePipeline",
+  "leadQuestions",
+  "leadAnswers",
+  "leadPrevious",
   "disqualifiedAt",
   "website",
   "companyLinkedin",
@@ -63,7 +80,6 @@ const FIELD_NAMES = [
   "fundingRound",
   "fundingAmount",
   "fundingDate",
-  "drafts",
 ] as const;
 
 export type CardSnap = {
@@ -88,18 +104,45 @@ export type ContactUndo = {
   sentAt: string | null;
 };
 
+// What to put back when an AI change to a person is undone.
+export type PersonUndo = {
+  personId: string;
+  created: boolean;
+  linkId: string | null;
+  linkCreated: boolean;
+  status: string | null;
+  title: string | null;
+  // Fields as they were before add_contact, link_person_to_card or
+  // update_contact changed them. Undo puts them back.
+  before?: PersonBefore;
+};
+
+export type PersonBefore = {
+  firstName: string;
+  lastName: string;
+  title: string | null;
+  company: string | null;
+  companyId: string | null;
+  email: string | null;
+  relationship: string;
+};
+
 export type McpNotes = {
   draftIds: string[];
+  appDraftIds: string[];
   suggestions: { id: string; status: string }[];
   contacts: ContactUndo[];
+  people: PersonUndo[];
 };
 
 type UndoSide = {
   removeRoundIds?: string[];
   removeStepIds?: string[];
   removeDraftIds?: string[];
+  removeAppDraftIds?: string[];
   restoreSuggestions?: { id: string; status: string }[];
   contactUndos?: ContactUndo[];
+  personUndos?: PersonUndo[];
 };
 
 export type McpUndo =
@@ -151,6 +194,11 @@ export function describeUndo(summary: string, undo: McpUndo): RestoredChange {
   };
 }
 
+// The AI connection running this call, for "scored by" on a lead score.
+export function currentMcpActorName(): string | null {
+  return actors.getStore()?.name ?? null;
+}
+
 export function runWithMcpActor<T>(actor: { id: string; name: string }, run: () => Promise<T>): Promise<T> {
   return actors.run(actor, run);
 }
@@ -198,11 +246,14 @@ export function undoFor(before: CardSnap | null, after: CardSnap | null): McpUnd
 export function withNotes(undo: McpUndo | null, recordId: string | null, notes: McpNotes): McpUndo | null {
   const side: UndoSide = {};
   if (notes.draftIds.length) side.removeDraftIds = notes.draftIds;
+  if (notes.appDraftIds?.length) side.removeAppDraftIds = notes.appDraftIds;
   if (notes.suggestions.length) side.restoreSuggestions = notes.suggestions;
   if (notes.contacts.length) side.contactUndos = notes.contacts;
+  if (notes.people.length) side.personUndos = notes.people;
   if (!Object.keys(side).length) return undo;
   if (undo) return { ...undo, ...side };
-  if (!recordId) return null;
+  // "" is a contact change with no card. Only contacts are restored then.
+  if (recordId === null) return null;
   return {
     type: "restore",
     recordId,
@@ -223,9 +274,11 @@ export async function trackMcpWrite<T>(tool: string, detail: string, recordId: s
   const result = await run();
   if (!actor) return result;
   const id = recordId ?? readId(result);
-  if (!id) return result;
-  const after = await captureCard(id);
-  const undo = withNotes(undoFor(before, after), id, noted.getStore() ?? emptyMcpNotes());
+  const notes = noted.getStore() ?? emptyMcpNotes();
+  // A contact with no card is still undoable: only the contact is restored.
+  if (!id && !notes.people.length) return result;
+  const after = id ? await captureCard(id) : null;
+  const undo = withNotes(id ? undoFor(before, after) : null, id ?? "", notes);
   if (!undo) return result;
   const company = textField(after?.fields.company) || textField(after?.fields.name) || textField(before?.fields.company) || "a card";
   const moved = readMovedStage(result);
@@ -235,8 +288,8 @@ export async function trackMcpWrite<T>(tool: string, detail: string, recordId: s
       connectionId: actor.id,
       connectionName: actor.name,
       tool,
-      summary: `${detail}${moved ? ` and moved the card to ${moved}` : ""} on ${company}`,
-      recordId: id,
+      summary: id ? `${detail}${moved ? ` and moved the card to ${moved}` : ""} on ${company}` : detail,
+      recordId: id || null,
       undo: JSON.stringify(undo),
     },
   });
@@ -294,8 +347,10 @@ async function applyActivity(
 
 async function captureCard(id: string): Promise<CardSnap | null> {
   const db = await database();
-  const record = await db.record.findUnique({ where: { id } });
-  if (!record) return null;
+  const found = await db.record.findUnique({ where: { id }, include: { org: true } });
+  if (!found) return null;
+  const { cardView } = await import("@/lib/company-store");
+  const record = cardView(found);
   const [steps, touches, postings, feedback, rounds] = await Promise.all([
     db.journeyStep.findMany({ where: { recordId: id }, select: { id: true, status: true, doneAt: true, plannedAt: true } }),
     db.touch.findMany({ where: { recordId: id }, select: { id: true } }),
@@ -339,6 +394,17 @@ async function applySide(undo: McpUndo): Promise<void> {
       },
     });
   }
+  for (const person of [...(undo.personUndos ?? [])].reverse()) {
+    if (person.linkCreated && person.linkId) await db.personLink.deleteMany({ where: { id: person.linkId } });
+    if (person.created) {
+      await db.person.deleteMany({ where: { id: person.personId } });
+      continue;
+    }
+    await db.person.updateMany({
+      where: { id: person.personId },
+      data: { status: person.status ?? "Not contacted", title: person.title, ...(person.before ?? {}) },
+    });
+  }
   for (const suggestion of undo.restoreSuggestions ?? []) {
     await db.suggestion.update({ where: { id: suggestion.id }, data: { status: suggestion.status } });
   }
@@ -346,6 +412,7 @@ async function applySide(undo: McpUndo): Promise<void> {
     const { deleteGmailDrafts } = await import("@/lib/gmail-sync");
     await deleteGmailDrafts(undo.removeDraftIds);
   }
+  if (undo.removeAppDraftIds?.length) await db.draft.deleteMany({ where: { id: { in: undo.removeAppDraftIds } } });
   if (undo.removeRoundIds?.length) {
     const { removeSyncedRounds } = await import("@/lib/google-calendar");
     await removeSyncedRounds(undo.removeRoundIds);
@@ -355,7 +422,11 @@ async function applySide(undo: McpUndo): Promise<void> {
 async function restoreCard(undo: Extract<McpUndo, { type: "restore" }>) {
   const db = await database();
   if (Object.keys(undo.fields).length) {
-    await db.record.update({ where: { id: undo.recordId }, data: recordData(undo.fields) });
+    // Snapshots from before companies may hold the old drafts JSON. Drafts are rows now.
+    const { drafts: _drafts, ...fields } = undo.fields;
+    void _drafts;
+    const { updateCard } = await import("@/lib/company-store");
+    await updateCard(undo.recordId, recordData(fields), db);
   }
   for (const step of undo.steps) {
     await db.journeyStep.update({

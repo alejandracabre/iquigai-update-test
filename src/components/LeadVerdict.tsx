@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { disqualifyReasons, GOOD_LEAD_REASONS } from "@/lib/lead-quality";
+import { errorText } from "@/lib/error-text";
 
 export function LeadVerdict({
   pipeline,
@@ -53,7 +54,7 @@ export function LeadVerdict({
       else await onBad(reasons, note);
       setMode(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save that.");
+      setError(errorText(caught, "Couldn't save that."));
     } finally {
       setBusy(false);
     }

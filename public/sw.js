@@ -28,7 +28,7 @@ self.addEventListener("message", (event) => {
 self.addEventListener("push", (event) => {
   const data = event.data ? event.data.json() : {};
   event.waitUntil(
-    self.registration.showNotification(data.title || "Ale CRM", {
+    self.registration.showNotification(data.title || "Iquigai CRM", {
       body: data.body || "",
       icon: "/crm/icon-192.png",
       data: { url: data.url || "/crm/today" },

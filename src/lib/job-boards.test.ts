@@ -75,3 +75,13 @@ test("a careers page that lists jobs is read from the page", () => {
   assert.equal(roles.length, 1);
   assert.equal(roles[0]?.url, "https://example.com/jobs/pm");
 });
+
+test("the board comes from the job post link before any guess", async () => {
+  const { boardFromJobPosts, mayGuessBoard } = await import("./job-boards");
+  assert.deepEqual(boardFromJobPosts([null, "https://www.linkedin.com/jobs/view/1", "https://jobs.ashbyhq.com/wynd-labs/8f1c"]), { board: "ashby", slug: "wynd-labs" });
+  assert.equal(boardFromJobPosts(["https://www.linkedin.com/jobs/view/1"]), null);
+  assert.equal(mayGuessBoard([]), true);
+  assert.equal(mayGuessBoard([null, " "]), true);
+  // Any job post link, even one without a known board, stops the guess.
+  assert.equal(mayGuessBoard(["https://www.linkedin.com/jobs/view/1"]), false);
+});

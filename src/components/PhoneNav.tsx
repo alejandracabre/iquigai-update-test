@@ -10,7 +10,7 @@ export function PhoneNav({
   overdueCount = 0,
   inboxCount = 0,
 }: {
-  active: Item;
+  active: Item | null;
   onAdd?: () => void;
   overdueCount?: number;
   inboxCount?: number;

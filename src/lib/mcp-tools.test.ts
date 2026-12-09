@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { handleMcpRpc } from "./mcp-protocol";
-import { MCP_TOOL_NAMES, READ_TOOLS, WRITE_TOOLS, callTool, instructionsText, publishedTools, toolModes, type McpDeps } from "./mcp-tools";
+import { MCP_SERVER_NAME, MCP_TOOL_NAMES, READ_TOOLS, WRITE_TOOLS, callTool, instructionsText, mcpIntro, publishedTools, toolModes, type McpDeps } from "./mcp-tools";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -14,11 +14,12 @@ test("the tool list has the Sunday reads and writes, and nothing that sends or d
     assert.equal(/send|delete/i.test(name), false, name);
     if (/draft/i.test(name)) assert.equal(name === "save_draft" || name === "create_gmail_draft", true, name);
   }
-  const text = instructionsText("Ale CRM", "Fractional PM");
+  const text = instructionsText("Sam CRM", "Fractional PM");
   assert.match(text, /Never send email/);
   assert.match(text, /never delete a card/);
-  assert.match(text, /Anti CV/);
-  assert.match(text, /tools_version 10/);
+  assert.match(text, /Master CV/);
+  assert.match(text, /Never attach or paste the Master CV into an application\. Use it only to tailor\./);
+  assert.match(text, /tools_version 14/);
   assert.match(text, /Job search stages/);
   assert.match(text, /Fractional PM stages/);
   const renamed = instructionsText("Job CRM", "Advisory", "the user", "Applications", false);
@@ -30,8 +31,9 @@ test("the tool list has the Sunday reads and writes, and nothing that sends or d
   const hidden = publishedTools({ job: "Applications", fractional: "Advisory", secondEnabled: false });
   assert.equal((hidden.find((tool) => tool.name === "search_records")?.description ?? "").includes("Advisory"), false);
   assert.match(text, /only after the user says yes/);
-  assert.equal(text.includes("only after Ale says yes"), false);
+  assert.equal(text.includes("only after Sam says yes"), false);
   assert.match(instructionsText("Job CRM", "Fractional PM", "Sam"), /only after Sam says yes/);
+  assert.equal(instructionsText("Sam Dreams", "Fractional PM", "Sam").startsWith("Iquigai CRM: Sam Dreams, Sam's personal CRM. tools_version"), true);
   assert.match(text, /never moves the card backward/);
   assert.match(text, /Research only the fields named in missing/);
   assert.equal(READ_TOOLS.includes("list_missing_fields"), true);
@@ -89,6 +91,123 @@ test("a read only connection cannot write, and a write connection can", async ()
   const allowed = await callTool("create_record", { pipeline: "job", company: "Northwind", confirmed: true }, "write", deps);
   assert.equal(allowed.isError, false);
   assert.equal(created, 1);
+});
+
+test("on a read-only preview, write tools refuse and read tools still work", async () => {
+  const keys = ["VERCEL", "VERCEL_ENV", "CRM_PRODUCTION_HOST", "DATABASE_URL"] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  let created = 0;
+  let searched = 0;
+  const deps = fakeDeps({
+    createRecord: async () => {
+      created += 1;
+      return { id: "card-1" };
+    },
+    searchRecords: async () => {
+      searched += 1;
+      return [];
+    },
+  });
+  try {
+    Object.assign(process.env, {
+      VERCEL: "1",
+      VERCEL_ENV: "preview",
+      CRM_PRODUCTION_HOST: "ep-example-host",
+      DATABASE_URL: "postgresql://user:secret@ep-example-host-pooler.example.net/neondb",
+    });
+    const refused = await callTool("create_record", { pipeline: "job", company: "Northwind", confirmed: true }, "write", deps);
+    assert.equal(refused.isError, true);
+    assert.match(JSON.stringify(refused.data), /Preview: read only/);
+    assert.equal(created, 0);
+    const read = await callTool("search_records", { query: "Northwind" }, "write", deps);
+    assert.equal(read.isError, false);
+    assert.equal(searched, 1);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("the server is always Iquigai CRM, and the instructions name the CRM and its owner", async () => {
+  assert.equal(MCP_SERVER_NAME, "Iquigai CRM");
+  assert.equal(mcpIntro("Sam Dreams", "Sam"), "Iquigai CRM: Sam Dreams, Sam's personal CRM.");
+  assert.equal(mcpIntro("Job CRM", "the user"), "Iquigai CRM: Job CRM, a personal CRM.");
+  assert.equal(mcpIntro("", "Sam"), "Iquigai CRM.");
+  assert.equal(mcpIntro("Iquigai CRM", ""), "Iquigai CRM.");
+  const reply = await handleMcpRpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, "read", fakeDeps(), MCP_SERVER_NAME);
+  assert.match(JSON.stringify(reply.body), /"name":"Iquigai CRM"/);
+});
+
+test("people tools read freely, and linking a person asks first", async () => {
+  assert.equal(READ_TOOLS.includes("search_people"), true);
+  assert.equal(READ_TOOLS.includes("get_person"), true);
+  assert.equal(WRITE_TOOLS.includes("link_person_to_card"), true);
+  assert.equal(toolModes(null).link_person_to_card, "ask");
+  let searched: unknown = null;
+  let linked = 0;
+  const deps = fakeDeps({
+    searchPeople: async (input) => {
+      searched = input;
+      return [];
+    },
+    linkPersonToCard: async () => {
+      linked += 1;
+      return { linked: true };
+    },
+  });
+  const read = await callTool("search_people", { query: "dana", relationship: "all", pipeline: "job" }, "read", deps);
+  assert.equal(read.isError, false);
+  assert.deepEqual(searched, { query: "dana", relationship: null, pipeline: "job" });
+  const asked = await callTool("link_person_to_card", { record_id: "r1", name: "Dana Wu", role: "Recruiter" }, "write", deps);
+  assert.match(String((asked.data as { message?: string }).message), /Link Dana Wu to the card as Recruiter\./);
+  assert.equal(linked, 0);
+  const missing = await callTool("link_person_to_card", { record_id: "r1", confirmed: true }, "write", deps);
+  assert.equal(missing.isError, true);
+  const done = await callTool("link_person_to_card", { record_id: "r1", person_id: "p1", confirmed: true }, "write", deps);
+  assert.equal(done.isError, false);
+  assert.equal(linked, 1);
+});
+
+test("contact status takes the new list and the old words", async () => {
+  const seen: string[] = [];
+  const deps = fakeDeps({
+    updateContactStatus: async (input) => {
+      seen.push(input.status);
+      return {};
+    },
+  });
+  await callTool("update_contact_status", { contact_id: "p1", status: "Accepted" }, "write", deps);
+  await callTool("update_contact_status", { contact_id: "p1", status: "Not contacted" }, "write", deps);
+  const bad = await callTool("update_contact_status", { contact_id: "p1", status: "Maybe" }, "write", deps);
+  assert.deepEqual(seen, ["Connected", "Not contacted"]);
+  assert.equal(bad.isError, true);
+});
+
+test("update_contact asks first and sends only the fields given", async () => {
+  assert.equal(WRITE_TOOLS.includes("update_contact"), true);
+  assert.equal(toolModes(null).update_contact, "ask");
+  const seen: unknown[] = [];
+  const deps = fakeDeps({
+    updateContact: async (input) => {
+      seen.push(input);
+      return { changed: [{ field: "name", from: "kai-r-4f2c9d1e7", to: "Kai Romero" }] };
+    },
+  });
+  const asked = await callTool("update_contact", { contact_id: "p1", name: "Kai Romero", company: "Brightloop" }, "write", deps);
+  assert.match(String((asked.data as { message?: string }).message), /Change the contact's name, company\./);
+  assert.equal(seen.length, 0);
+  const done = await callTool("update_contact", { contact_id: "p1", name: "Kai Romero", company: "Brightloop", confirmed: true }, "write", deps);
+  assert.equal(done.isError, false);
+  assert.deepEqual(seen[0], { contactId: "p1", name: "Kai Romero", title: null, companyId: null, company: "Brightloop", email: null, relationship: null });
+  const empty = await callTool("update_contact", { contact_id: "p1", confirmed: true }, "write", deps);
+  assert.equal(empty.isError, true);
+  const bad = await callTool("update_contact", { contact_id: "p1", relationship: "boss", confirmed: true }, "write", deps);
+  assert.equal(bad.isError, true);
+  const readOnly = await callTool("update_contact", { contact_id: "p1", name: "Kai Romero", confirmed: true }, "read", deps);
+  assert.equal(readOnly.isError, true);
+  assert.equal(seen.length, 1);
 });
 
 test("close is only at Decide, and send or delete are not tools", async () => {
@@ -335,13 +454,13 @@ test("a tool result does not keep a secret the store returned", async () => {
 
 test("an unknown method is refused and a read call does not write", async () => {
   const deps = fakeDeps();
-  const method = await handleMcpRpc({ jsonrpc: "2.0", id: 1, method: "send_email" }, "write", deps, "Ale CRM");
+  const method = await handleMcpRpc({ jsonrpc: "2.0", id: 1, method: "send_email" }, "write", deps, "Sam CRM");
   assert.equal(method.body && "error" in method.body, true);
   const call = await handleMcpRpc(
     { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "delete_record", arguments: { id: "card-1" } } },
     "write",
     deps,
-    "Ale CRM",
+    "Sam CRM",
   );
   const result = call.body?.result as { isError?: boolean; content?: Array<{ text: string }> };
   assert.equal(result.isError, true);
@@ -361,6 +480,9 @@ function fakeDeps(overrides: Partial<McpDeps> = {}): McpDeps {
     getMetrics: unused,
     getLeadPreferences: unused,
     getAntiCv: unused,
+    searchPeople: unused,
+    getPerson: unused,
+    linkPersonToCard: unused,
     instructions: async () => "Never send email.",
     createRecord: unused,
     addRole: unused,
@@ -376,6 +498,7 @@ function fakeDeps(overrides: Partial<McpDeps> = {}): McpDeps {
     acceptSuggestion: unused,
     addContact: unused,
     updateContactStatus: unused,
+    updateContact: unused,
     enrichRecord: unused,
     saveDraft: unused,
     setLeadScore: unused,
@@ -383,3 +506,25 @@ function fakeDeps(overrides: Partial<McpDeps> = {}): McpDeps {
     ...overrides,
   };
 }
+
+test("set_lead_score takes open questions and answers", async () => {
+  let saved: unknown = null;
+  const deps = fakeDeps({
+    setLeadScore: async (input: unknown) => {
+      saved = input;
+      return { ok: true };
+    },
+  } as never);
+  const result = await callTool(
+    "set_lead_score",
+    { record_id: "r1", score: 70, verdict: "good", reasons: ["Remote"], open_questions: ["Budget?"], answers: [{ question: "Remote?", answer: "Yes" }] },
+    "write",
+    deps,
+  );
+  assert.notEqual(result.isError, true);
+  assert.deepEqual(saved, { id: "r1", score: 70, verdict: "good", reasons: ["Remote"], openQuestions: ["Budget?"], answers: [{ question: "Remote?", answer: "Yes" }] });
+  await callTool("set_lead_score", { record_id: "r1", score: 70, verdict: "good", reasons: [] }, "write", deps);
+  assert.deepEqual(saved, { id: "r1", score: 70, verdict: "good", reasons: [], openQuestions: null, answers: [] });
+  const bad = await callTool("set_lead_score", { record_id: "r1", score: 70, verdict: "good", reasons: [], answers: [{ question: "x" }] }, "write", deps);
+  assert.equal(bad.isError, true);
+});

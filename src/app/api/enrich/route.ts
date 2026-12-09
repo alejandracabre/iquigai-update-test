@@ -5,6 +5,7 @@ import { addUsageInto, costFromUsage, emptyUsage, quoteFromSpend } from "@/lib/a
 import { monthSpend, recordAiRun } from "@/lib/ai-spend";
 import { TIMEZONE } from "@/lib/constants";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { cardView, companyJobPostUrls, updateCard } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { researchCompany } from "@/lib/enrich-ai";
 import { checkCompanyRoles } from "@/lib/roles-check";
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
 
   try {
     assertLocalWriteAllowed();
-    const records = await db.record.findMany({ where: { id: { in: ids } } });
+    const records = await db.record.findMany({ where: { id: { in: ids } }, include: { org: true } }).then((rows) => rows.map(cardView));
     const owners = await websiteOwners();
     const ordered = ids.map((id) => records.find((record) => record.id === id)).filter((record) => record != null);
     const runnable = ordered.filter((record) => companyName(record) && cardNeedsEnrich(snapshot(record)));
@@ -65,23 +66,21 @@ export async function POST(request: NextRequest) {
       try {
         if (step === "roles") {
           const website = record.website;
-          if (!website) {
+          const jobPostUrls = await companyJobPostUrls(record.companyId);
+          if (!website && !jobPostUrls.length) {
             results.push({ id: record.id, company, rows: [], error: null });
             continue;
           }
-          const check = await checkCompanyRoles({ website, company, boardUrl: record.jobBoardUrl });
+          const check = await checkCompanyRoles({ website, company, boardUrl: record.jobBoardUrl, jobPostUrls });
           if (check.status === "found" || check.status === "none") {
             await saveRoleCheck(record.id, company, check);
             if (check.status === "found") roles += check.roles.length;
           } else if (check.status === "needs-reading" && check.careersUrl) {
-            await db.record.update({
-              where: { id: record.id },
-              data: {
-                careersUrl: check.careersUrl,
-                jobBoard: check.board,
-                jobBoardSlug: check.slug,
-                jobBoardGuessed: check.guessed,
-              },
+            await updateCard(record.id, {
+              careersUrl: check.careersUrl,
+              jobBoard: check.board,
+              jobBoardSlug: check.slug,
+              jobBoardGuessed: check.guessed,
             });
           }
           results.push({ id: record.id, company, rows: [], error: check.status === "error" ? (check.message ?? "The website did not load.") : null });
@@ -165,7 +164,7 @@ function snapshot(record: {
 }
 
 async function websiteOwners(): Promise<WebsiteOwner[]> {
-  const records = await db.record.findMany({ select: { id: true, company: true, name: true, website: true } });
+  const records = await db.record.findMany({ select: { id: true, name: true, org: true } }).then((rows) => rows.map(cardView));
   return records.map((record) => ({ id: record.id, company: record.company || record.name, website: record.website }));
 }
 

@@ -85,6 +85,23 @@ export function boardFromUrl(value: string): FoundBoard | null {
   return url ? boardInText(url) : null;
 }
 
+// The hiring board named by a card's job post link wins over any guess:
+// jobs.ashbyhq.com/wynd-labs/... is the Ashby board wynd-labs.
+export function boardFromJobPosts(urls: Array<string | null | undefined>): FoundBoard | null {
+  for (const url of urls) {
+    const text = url?.trim();
+    if (!text) continue;
+    const board = boardFromUrl(text);
+    if (board) return board;
+  }
+  return null;
+}
+
+// A board is guessed from the website only when no card has a job post link.
+export function mayGuessBoard(urls: Array<string | null | undefined>): boolean {
+  return !urls.some((url) => url?.trim());
+}
+
 export function hopLinks(html: string, pageUrl: string): string[] {
   const boards: string[] = [];
   const labeled: string[] = [];

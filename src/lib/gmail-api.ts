@@ -1,3 +1,4 @@
+import { assertPreviewWritable } from "@/lib/database-host";
 import { plainVoice } from "@/lib/gmail-plan";
 
 const GMAIL = "https://gmail.googleapis.com/gmail/v1";
@@ -139,6 +140,7 @@ type GmailJson = {
 };
 
 async function gmailFetch(token: string, path: string, init?: { method?: string; body?: unknown }): Promise<GmailJson | null> {
+  if ((init?.method ?? "GET") !== "GET") assertPreviewWritable();
   const response = await fetch(`${GMAIL}${path}`, {
     method: init?.method ?? "GET",
     headers: {
@@ -197,4 +199,28 @@ function htmlText(value: string): string {
 function encodeSubject(subject: string): string {
   if (/^[\x20-\x7E]*$/.test(subject)) return subject;
   return `=?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`;
+}
+
+// The thread a reply answers. A thread that cannot be read (deleted, moved,
+// or Gmail refused) gives null, so the draft is written as a new note
+// instead of failing.
+export async function threadForDraft(
+  token: string,
+  threadId: string,
+  gmail: { address: typeof gmailAddress; load: typeof loadThread } = { address: gmailAddress, load: loadThread },
+): Promise<{ excerpt: string | null; to: string; subject: string; inReplyTo: string | null } | null> {
+  try {
+    const me = await gmail.address(token);
+    const thread = await gmail.load(token, threadId, me);
+    if (!thread || thread.own) return null;
+    return {
+      excerpt: thread.body || thread.quote,
+      to: thread.replyTo,
+      subject: thread.subject.toLowerCase().startsWith("re:") ? thread.subject : `Re: ${thread.subject}`,
+      inReplyTo: thread.messageId,
+    };
+  } catch (caught) {
+    console.error("Draft reply: could not read the Gmail thread", threadId, caught instanceof Error ? caught.message : caught);
+    return null;
+  }
 }

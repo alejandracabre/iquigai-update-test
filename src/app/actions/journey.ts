@@ -8,6 +8,7 @@ import {
   addJourneyCalendar,
   closeJourney,
   completeJourneyStep,
+  focusJourneyStep,
   loadJourneyView,
   planJourneyStep,
   saveJourneyInterview,
@@ -25,6 +26,11 @@ export async function loadJourney(id: string): Promise<JourneyView> {
 
 export async function markJourneyDone(id: string, position: number, date: string) {
   return completeJourneyStep(id, position, date);
+}
+
+// Untick a step: it becomes the current step again and the steps after it reopen.
+export async function reopenJourneyStep(id: string, position: number) {
+  return focusJourneyStep(id, position, null);
 }
 
 export async function markJourneySkipped(id: string, position: number) {

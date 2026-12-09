@@ -7,85 +7,75 @@ datasource db {
   provider = "postgresql"
 }
 
+// Company fields (website, funding, hiring, research and the rest) moved to
+// Company in 20261208000000_companies. Their old columns and the drafts JSON
+// column stay in the database for one release and are no longer read or
+// written. A later migration drops them.
 model Record {
-  id               String    @id @default(cuid())
-  pipeline         String
-  stage            String
-  closedReason     String?
-  name             String
-  company          String?
-  role             String?
-  type             String?
-  source           String?
-  demo             Boolean   @default(false)
-  link             String?
-  firstContactDate DateTime?
-  lastTouchDate    DateTime?
-  nextStep         String?
-  nextStepDate     DateTime?
-  remote           String?
-  comp             String?
-  rateMonthly      Float?
-  notes            String?
-  gmailThreadIds   String    @default("[]")
-  origin           String?
-  jobPostUrl       String?
-  hiringManager    String?
-  liveOpportunity  Boolean   @default(true)
-  website          String?
-  description      String?
-  fundingRound     String?
-  fundingAmount    String?
-  fundingDate      DateTime?
-  employees        String?
-  pmCount          String?
-  matchRate        Int?
-  companyFit       Int?
-  jobText          String?
-  matchReasons     String    @default("[]")
-  matchMissing     String    @default("[]")
-  matchOverride    Boolean   @default(false)
-  matchCvAt        DateTime?
-  matchJdKey       String?
-  pitch            String?
-  hq               String?
-  investors        String?
-  companyLinkedin  String?
-  researchSource   String?
-  openRoles        String?
-  openRolesUrl     String?
-  careersUrl       String?
-  jobBoard         String?
-  jobBoardSlug     String?
-  jobBoardGuessed  Boolean   @default(false)
-  jobBoardUrl      String?
-  jobBoardPath     String?
-  openPmRoles      Int?
-  rolesCheckedAt   DateTime?
-  remotePolicy     String?
-  fieldMeta        String    @default("{}")
-  step             String?
-  furthestStep     String?
-  aliases          String    @default("[]")
-  stageEnteredAt   DateTime  @default(now())
-  disqualifiedAt   DateTime?
-  leadScore        Int?
-  leadVerdict      String?
-  leadReasons      String    @default("[]")
-  leadConfidence   String?
-  drafts           String    @default("{}")
-  touches          Touch[]
-  leadFeedback     LeadFeedback[]
-  contacts         Contact[]
-  interviewRounds  InterviewRound[]
-  tasks            Task[]
-  offer            Offer?
-  followUps        FollowUpDismissal[]
-  journeySteps     JourneyStep[]
-  jobDescriptions  JobDescription[]
-  roleAlerts       RoleAlert[]
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                String              @id @default(cuid())
+  pipeline          String
+  stage             String
+  closedReason      String?
+  name              String
+  companyId         String
+  org               Company             @relation(fields: [companyId], references: [id])
+  role              String?
+  type              String?
+  source            String?
+  demo              Boolean             @default(false)
+  link              String?
+  firstContactDate  DateTime?
+  lastTouchDate     DateTime?
+  nextStep          String?
+  nextStepDate      DateTime?
+  remote            String?
+  comp              String?
+  rateMonthly       Float?
+  notes             String?
+  gmailThreadIds    String              @default("[]")
+  origin            String?
+  jobPostUrl        String?
+  hiringManager     String?
+  liveOpportunity   Boolean             @default(true)
+  matchRate         Int?
+  jobText           String?
+  matchReasons      String              @default("[]")
+  matchMissing      String              @default("[]")
+  matchOverride     Boolean             @default(false)
+  matchCvAt         DateTime?
+  matchJdKey        String?
+  matchedAt         DateTime?
+  pitch             String?
+  fieldMeta         String              @default("{}")
+  step              String?
+  furthestStep      String?
+  stageEnteredAt    DateTime            @default(now())
+  disqualifiedAt    DateTime?
+  leadScore         Int?
+  leadVerdict       String?
+  leadReasons       String              @default("[]")
+  leadConfidence    String?
+  leadScoredAt      DateTime?
+  leadScoredBy      String?
+  leadScorePipeline String?
+  leadQuestions     String              @default("[]")
+  leadAnswers       String              @default("[]")
+  leadPrevious      String?
+  touches           Touch[]
+  leadFeedback      LeadFeedback[]
+  contacts          Contact[]
+  personLinks       PersonLink[]
+  interviewRounds   InterviewRound[]
+  tasks             Task[]
+  offer             Offer?
+  followUps         FollowUpDismissal[]
+  journeySteps      JourneyStep[]
+  jobDescriptions   JobDescription[]
+  draftItems        Draft[]
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  @@index([companyId])
 }
 
 model MasterCv {
@@ -95,17 +85,17 @@ model MasterCv {
 }
 
 model JobDescription {
-  id         String    @id @default(cuid())
-  recordId   String
-  record     Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
-  company    String
-  title      String
-  location   String?
-  remote     String?
-  url        String
-  source     String
-  capturedAt DateTime  @default(now())
-  postedAt   DateTime?
+  id           String    @id @default(cuid())
+  recordId     String
+  record       Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  company      String
+  title        String
+  location     String?
+  remote       String?
+  url          String
+  source       String
+  capturedAt   DateTime  @default(now())
+  postedAt     DateTime?
   rawText      String    @default("")
   guessed      Boolean   @default(false)
   picked       Boolean   @default(false)
@@ -121,14 +111,70 @@ model JobDescription {
 
 model RoleAlert {
   id        String    @id @default(cuid())
-  recordId  String
-  record    Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  companyId String
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   title     String
   url       String
   createdAt DateTime  @default(now())
   seenAt    DateTime?
 
-  @@unique([recordId, url])
+  @@unique([companyId, url])
+}
+
+model Company {
+  id              String      @id @default(cuid())
+  name            String
+  nameKey         String
+  domain          String?
+  aliases         String      @default("[]")
+  website         String?
+  companyLinkedin String?
+  description     String?
+  hq              String?
+  employees       String?
+  pmCount         String?
+  remotePolicy    String?
+  fundingRound    String?
+  fundingAmount   String?
+  fundingDate     DateTime?
+  investors       String?
+  careersUrl      String?
+  jobBoard        String?
+  jobBoardSlug    String?
+  jobBoardGuessed Boolean     @default(false)
+  jobBoardUrl     String?
+  jobBoardPath    String?
+  openRoles       String?
+  openRolesUrl    String?
+  openPmRoles     Int?
+  rolesCheckedAt  DateTime?
+  researchSource  String?
+  companyFit      Int?
+  fieldMeta       String      @default("{}")
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  records         Record[]
+  people          Person[]
+  roleAlerts      RoleAlert[]
+
+  @@index([domain])
+  @@index([nameKey])
+}
+
+// One saved draft. type is one of DRAFT_TYPES in src/lib/draft-types.ts.
+model Draft {
+  id           String   @id @default(cuid())
+  recordId     String
+  record       Record   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  type         String
+  text         String
+  personId     String?
+  person       Person?  @relation(fields: [personId], references: [id], onDelete: SetNull)
+  gmailDraftId String?
+  source       String   @default("app")
+  createdAt    DateTime @default(now())
+
+  @@index([recordId, createdAt])
 }
 
 model ProcessStep {
@@ -174,11 +220,15 @@ model Touch {
   id        String   @id @default(cuid())
   recordId  String
   record    Record   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  personId  String?
+  person    Person?  @relation(fields: [personId], references: [id], onDelete: SetNull)
   date      DateTime
   channel   String
   summary   String
   direction String   @default("out")
   createdAt DateTime @default(now())
+
+  @@index([personId])
 }
 
 model Contact {
@@ -201,6 +251,51 @@ model Contact {
   record           Record?   @relation(fields: [recordId], references: [id], onDelete: SetNull)
 }
 
+// The old Contact table is kept as a fallback from before People. Only card
+// merges still move its rows. People and PersonLink hold the live data.
+model Person {
+  id           String       @id @default(cuid())
+  firstName    String
+  lastName     String
+  title        String?
+  company      String?
+  email        String?
+  linkedinUrl  String?      @unique
+  relationship String       @default("other")
+  status       String       @default("Not contacted")
+  notes        String?
+  tags         String       @default("[]")
+  connectedOn  DateTime?
+  nextStep     String?
+  nextStepDate DateTime?
+  source       String       @default("manual")
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  companyId    String?
+  org          Company?     @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  links        PersonLink[]
+  touches      Touch[]
+  drafts       Draft[]
+
+  @@index([email])
+  @@index([companyId])
+}
+
+model PersonLink {
+  id             String    @id @default(cuid())
+  personId       String
+  person         Person    @relation(fields: [personId], references: [id], onDelete: Cascade)
+  recordId       String
+  record         Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  role           String?
+  outreachAt     DateTime?
+  outreachFormat String?
+  createdAt      DateTime  @default(now())
+
+  @@unique([personId, recordId])
+  @@index([recordId])
+}
+
 model Suggestion {
   id             String    @id @default(cuid())
   kind           String
@@ -221,25 +316,25 @@ model Suggestion {
 }
 
 model SyncState {
-  id                 Int       @id @default(1)
-  lastGmailSyncAt    DateTime?
-  lastGmailRead      Int?
-  lastGmailCreated   Int?
-  lastGmailError     String?
-  lastGmailErrorAt   DateTime?
-  lastCalendarSyncAt DateTime?
-  lastCalendarAdded  Int?
-  lastCalendarError  String?
-  lastCalendarErrorAt DateTime?
-  lastGoogleCheckAt  DateTime?
-  lastGoogleCheckError String?
-  lastMailCheckAt    DateTime?
-  lastMailCheckError String?
-  lastCalendarCheckAt DateTime?
+  id                     Int       @id @default(1)
+  lastGmailSyncAt        DateTime?
+  lastGmailRead          Int?
+  lastGmailCreated       Int?
+  lastGmailError         String?
+  lastGmailErrorAt       DateTime?
+  lastCalendarSyncAt     DateTime?
+  lastCalendarAdded      Int?
+  lastCalendarError      String?
+  lastCalendarErrorAt    DateTime?
+  lastGoogleCheckAt      DateTime?
+  lastGoogleCheckError   String?
+  lastMailCheckAt        DateTime?
+  lastMailCheckError     String?
+  lastCalendarCheckAt    DateTime?
   lastCalendarCheckError String?
-  followUpCalendarId String?
-  scoreTitles        String    @default("Senior Product Manager\nSenior PM\nStaff Product Manager\nStaff PM\nPrincipal Product Manager\nPrincipal PM\nGroup Product Manager\nGroup PM\nLead Product Manager\nLead PM\nHead of Product\nDirector of Product\nProduct Lead")
-  scorePlaces        String    @default("Montreal\nQuebec\nCanada")
+  followUpCalendarId     String?
+  scoreTitles            String    @default("Senior Product Manager\nSenior PM\nStaff Product Manager\nStaff PM\nPrincipal Product Manager\nPrincipal PM\nGroup Product Manager\nGroup PM\nLead Product Manager\nLead PM\nHead of Product\nDirector of Product\nProduct Lead")
+  scorePlaces            String    @default("Montreal\nQuebec\nCanada")
 }
 
 model CalendarFollowUp {
@@ -260,21 +355,21 @@ model GoogleToken {
 }
 
 model InterviewRound {
-  id             String    @id @default(cuid())
-  recordId       String
-  record         Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
-  number         Int
-  type           String
-  date           DateTime?
-  interviewer    String?
-  status         String
-  questionsAsked String?
-  keywords       String?
-  lookingFor     String?
-  myQuestions    String?
-  bestProject    String?
-  secondProject  String?
-  notes          String?
+  id              String    @id @default(cuid())
+  recordId        String
+  record          Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  number          Int
+  type            String
+  date            DateTime?
+  interviewer     String?
+  status          String
+  questionsAsked  String?
+  keywords        String?
+  lookingFor      String?
+  myQuestions     String?
+  bestProject     String?
+  secondProject   String?
+  notes           String?
   calendarEventId String?
 
   @@unique([recordId, number])
@@ -503,4 +598,14 @@ model McpActivity {
   createdAt      DateTime  @default(now())
 
   @@index([createdAt])
+}
+
+// Google OAuth client pasted in Settings. Both values are sealed with a key
+// derived from APP_SECRET. GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the
+// environment still win when both are set.
+model GoogleClient {
+  id           Int      @id @default(1)
+  clientId     String
+  clientSecret String
+  updatedAt    DateTime @updatedAt
 }

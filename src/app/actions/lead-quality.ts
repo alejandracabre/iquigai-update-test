@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { assertLocalWriteAllowed } from "@/lib/database-host";
+import { cardView } from "@/lib/company-store";
 import { db } from "@/lib/db";
 import { createLeadFromSuggestion } from "@/lib/gmail-sync";
 import { disqualifiedRows, type DisqualifiedRow } from "@/lib/disqualified-list";
@@ -19,7 +20,7 @@ export async function saveLeadVerdict(input: {
 }): Promise<{ feedbackId: string }> {
   assertLocalWriteAllowed();
   if (input.verdict !== "good" && input.verdict !== "bad") throw new Error("Choose good or disqualify.");
-  const record = await db.record.findUnique({ where: { id: input.recordId } });
+  const record = await db.record.findUnique({ where: { id: input.recordId }, include: { org: true } }).then((found) => (found ? cardView(found) : null));
   if (!record) throw new Error("Record not found");
   if (record.stage !== "Lead") throw new Error("Only a Lead can be marked this way.");
   const reasons = cleanReasons(record.pipeline, input.verdict, input.reasons);
@@ -64,8 +65,8 @@ export async function loadDisqualifiedLeads(pipeline: string): Promise<Disqualif
   const scoped = pipeline === "job" || pipeline === "fractional";
   const records = await db.record.findMany({
     where: { disqualifiedAt: { not: null }, ...(scoped ? { pipeline } : {}) },
-    select: { id: true, pipeline: true, name: true, company: true, role: true, disqualifiedAt: true },
-  });
+    select: { id: true, pipeline: true, name: true, role: true, disqualifiedAt: true , org: true },
+  }).then((rows) => rows.map(cardView));
   const feedback = records.length
     ? await db.leadFeedback.findMany({
         where: { recordId: { in: records.map((record) => record.id) }, verdict: "bad" },

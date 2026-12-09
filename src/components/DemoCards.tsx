@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { addDemoCards, deleteDemoCards } from "@/app/actions/pipelines";
+import { errorText } from "@/lib/error-text";
 
 export function DemoCards({ count }: { count: number }) {
   const router = useRouter();
@@ -16,7 +17,7 @@ export function DemoCards({ count }: { count: number }) {
       setStatus(await action());
       router.refresh();
     } catch (caught) {
-      setStatus(caught instanceof Error ? caught.message : "Couldn't update the demo cards.");
+      setStatus(errorText(caught, "Couldn't update the demo cards."));
     } finally {
       setPending(false);
     }

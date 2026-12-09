@@ -4,6 +4,7 @@ import { useState } from "react";
 import { saveProcess } from "@/app/actions/journey";
 import { usePipelineLabels, useSecondPipeline } from "@/components/PipelineProvider";
 import { stagesFor, type Pipeline } from "@/lib/constants";
+import { errorText } from "@/lib/error-text";
 
 const inputClass = "w-full rounded-lg border border-line bg-card px-2 py-1 text-sm";
 
@@ -45,7 +46,7 @@ function PipelineEditor({ pipeline, initial }: { pipeline: Pipeline; initial: Dr
       await saveProcess(pipeline, steps);
       setSaved(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save these steps.");
+      setError(errorText(caught, "Couldn't save these steps."));
     } finally {
       setPending(false);
     }
