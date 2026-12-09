@@ -1,0 +1,6 @@
+ALTER TABLE "JobDescription" ADD COLUMN "matchScore" INTEGER,
+ADD COLUMN "matchReasons" TEXT NOT NULL DEFAULT '[]',
+ADD COLUMN "matchMissing" TEXT NOT NULL DEFAULT '[]',
+ADD COLUMN "matchCvAt" TIMESTAMP(3),
+ADD COLUMN "matchTextKey" TEXT,
+ADD COLUMN "matchCostUsd" DOUBLE PRECISION;

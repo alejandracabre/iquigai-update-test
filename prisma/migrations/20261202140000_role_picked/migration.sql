@@ -1,0 +1,1 @@
+ALTER TABLE "JobDescription" ADD COLUMN "picked" BOOLEAN NOT NULL DEFAULT false;

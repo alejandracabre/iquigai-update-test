@@ -1,0 +1,506 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Record {
+  id               String    @id @default(cuid())
+  pipeline         String
+  stage            String
+  closedReason     String?
+  name             String
+  company          String?
+  role             String?
+  type             String?
+  source           String?
+  demo             Boolean   @default(false)
+  link             String?
+  firstContactDate DateTime?
+  lastTouchDate    DateTime?
+  nextStep         String?
+  nextStepDate     DateTime?
+  remote           String?
+  comp             String?
+  rateMonthly      Float?
+  notes            String?
+  gmailThreadIds   String    @default("[]")
+  origin           String?
+  jobPostUrl       String?
+  hiringManager    String?
+  liveOpportunity  Boolean   @default(true)
+  website          String?
+  description      String?
+  fundingRound     String?
+  fundingAmount    String?
+  fundingDate      DateTime?
+  employees        String?
+  pmCount          String?
+  matchRate        Int?
+  companyFit       Int?
+  jobText          String?
+  matchReasons     String    @default("[]")
+  matchMissing     String    @default("[]")
+  matchOverride    Boolean   @default(false)
+  matchCvAt        DateTime?
+  matchJdKey       String?
+  pitch            String?
+  hq               String?
+  investors        String?
+  companyLinkedin  String?
+  researchSource   String?
+  openRoles        String?
+  openRolesUrl     String?
+  careersUrl       String?
+  jobBoard         String?
+  jobBoardSlug     String?
+  jobBoardGuessed  Boolean   @default(false)
+  jobBoardUrl      String?
+  jobBoardPath     String?
+  openPmRoles      Int?
+  rolesCheckedAt   DateTime?
+  remotePolicy     String?
+  fieldMeta        String    @default("{}")
+  step             String?
+  furthestStep     String?
+  aliases          String    @default("[]")
+  stageEnteredAt   DateTime  @default(now())
+  disqualifiedAt   DateTime?
+  leadScore        Int?
+  leadVerdict      String?
+  leadReasons      String    @default("[]")
+  leadConfidence   String?
+  drafts           String    @default("{}")
+  touches          Touch[]
+  leadFeedback     LeadFeedback[]
+  contacts         Contact[]
+  interviewRounds  InterviewRound[]
+  tasks            Task[]
+  offer            Offer?
+  followUps        FollowUpDismissal[]
+  journeySteps     JourneyStep[]
+  jobDescriptions  JobDescription[]
+  roleAlerts       RoleAlert[]
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model MasterCv {
+  id        Int      @id @default(1)
+  text      String   @default("")
+  updatedAt DateTime @updatedAt
+}
+
+model JobDescription {
+  id         String    @id @default(cuid())
+  recordId   String
+  record     Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  company    String
+  title      String
+  location   String?
+  remote     String?
+  url        String
+  source     String
+  capturedAt DateTime  @default(now())
+  postedAt   DateTime?
+  rawText      String    @default("")
+  guessed      Boolean   @default(false)
+  picked       Boolean   @default(false)
+  matchScore   Int?
+  matchReasons String    @default("[]")
+  matchMissing String    @default("[]")
+  matchCvAt    DateTime?
+  matchTextKey String?
+  matchCostUsd Float?
+
+  @@unique([recordId, url])
+}
+
+model RoleAlert {
+  id        String    @id @default(cuid())
+  recordId  String
+  record    Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  title     String
+  url       String
+  createdAt DateTime  @default(now())
+  seenAt    DateTime?
+
+  @@unique([recordId, url])
+}
+
+model ProcessStep {
+  id        String  @id @default(cuid())
+  pipeline  String
+  position  Int
+  name      String
+  stage     String
+  label     String  @default("")
+  furthest  String  @default("")
+  interview Boolean @default(false)
+
+  @@unique([pipeline, position])
+}
+
+model JourneyStep {
+  id          String    @id @default(cuid())
+  recordId    String
+  record      Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  templateId  String?
+  position    Int
+  name        String
+  stage       String
+  label       String    @default("")
+  furthest    String    @default("")
+  interview   Boolean   @default(false)
+  custom      Boolean   @default(false)
+  status      String    @default("open")
+  doneAt      DateTime?
+  plannedAt   DateTime?
+  note        String?
+  interviewer String?
+  questions   String?
+  prep        String?
+  roundId     String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([recordId, position])
+}
+
+model Touch {
+  id        String   @id @default(cuid())
+  recordId  String
+  record    Record   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  date      DateTime
+  channel   String
+  summary   String
+  direction String   @default("out")
+  createdAt DateTime @default(now())
+}
+
+model Contact {
+  id               String    @id @default(cuid())
+  firstName        String
+  lastName         String
+  linkedinUrl      String?   @unique
+  email            String?
+  company          String?
+  position         String?
+  connectedOn      DateTime?
+  tags             String    @default("[]")
+  isRecruiter      Boolean   @default(false)
+  notes            String?
+  sentAt           DateTime?
+  format           String?
+  connectionStatus String?
+  role             String?
+  recordId         String?
+  record           Record?   @relation(fields: [recordId], references: [id], onDelete: SetNull)
+}
+
+model Suggestion {
+  id             String    @id @default(cuid())
+  kind           String
+  recordId       String?
+  payload        String
+  source         String
+  sourceThreadId String?
+  sourceSubject  String?
+  sourceDate     DateTime?
+  status         String    @default("pending")
+  leadScore      Int?
+  leadVerdict    String?
+  leadReasons    String    @default("[]")
+  leadConfidence String?
+  createdAt      DateTime  @default(now())
+
+  @@unique([source, sourceThreadId, kind])
+}
+
+model SyncState {
+  id                 Int       @id @default(1)
+  lastGmailSyncAt    DateTime?
+  lastGmailRead      Int?
+  lastGmailCreated   Int?
+  lastGmailError     String?
+  lastGmailErrorAt   DateTime?
+  lastCalendarSyncAt DateTime?
+  lastCalendarAdded  Int?
+  lastCalendarError  String?
+  lastCalendarErrorAt DateTime?
+  lastGoogleCheckAt  DateTime?
+  lastGoogleCheckError String?
+  lastMailCheckAt    DateTime?
+  lastMailCheckError String?
+  lastCalendarCheckAt DateTime?
+  lastCalendarCheckError String?
+  followUpCalendarId String?
+  scoreTitles        String    @default("Senior Product Manager\nSenior PM\nStaff Product Manager\nStaff PM\nPrincipal Product Manager\nPrincipal PM\nGroup Product Manager\nGroup PM\nLead Product Manager\nLead PM\nHead of Product\nDirector of Product\nProduct Lead")
+  scorePlaces        String    @default("Montreal\nQuebec\nCanada")
+}
+
+model CalendarFollowUp {
+  id       String @id @default(cuid())
+  recordId String
+  ruleId   String
+  basisKey String
+  eventId  String
+
+  @@unique([recordId, ruleId, basisKey])
+}
+
+model GoogleToken {
+  id           Int      @id @default(1)
+  accessToken  String
+  refreshToken String
+  expiresAt    DateTime
+}
+
+model InterviewRound {
+  id             String    @id @default(cuid())
+  recordId       String
+  record         Record    @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  number         Int
+  type           String
+  date           DateTime?
+  interviewer    String?
+  status         String
+  questionsAsked String?
+  keywords       String?
+  lookingFor     String?
+  myQuestions    String?
+  bestProject    String?
+  secondProject  String?
+  notes          String?
+  calendarEventId String?
+
+  @@unique([recordId, number])
+}
+
+model Task {
+  id       String    @id @default(cuid())
+  recordId String?
+  record   Record?   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  date     DateTime?
+  action   String
+  docUrl   String?
+  status   String
+}
+
+model Offer {
+  id                  String  @id @default(cuid())
+  recordId            String  @unique
+  record              Record  @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  baseSalary          Float?
+  bonus               Float?
+  signingBonus        Float?
+  stocks              Float?
+  options             Float?
+  insuranceValue      Float?
+  savingsBenefit      Float?
+  unemploymentBenefit Float?
+  currency            String  @default("CAD")
+  perks               String?
+  notes               String?
+}
+
+model Story {
+  id        String     @id @default(cuid())
+  title     String
+  company   String?
+  situation String?
+  task      String?
+  action    String?
+  result    String?
+  skills    String     @default("[]")
+  impact    Int?
+  questions Question[]
+}
+
+model Question {
+  id       String  @id @default(cuid())
+  category String
+  text     String
+  storyId  String?
+  story    Story?  @relation(fields: [storyId], references: [id], onDelete: SetNull)
+}
+
+model FollowUpRule {
+  id         String              @id @default(cuid())
+  pipeline   String
+  stage      String
+  step       String?
+  basedOn    String
+  days       Int
+  message    String
+  guard      String?
+  active     Boolean             @default(true)
+  dismissals FollowUpDismissal[]
+}
+
+model FollowUpDismissal {
+  id          String       @id @default(cuid())
+  recordId    String
+  record      Record       @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  ruleId      String
+  rule        FollowUpRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  basisKey    String
+  doneAt      DateTime?
+  snoozeUntil DateTime?
+
+  @@unique([recordId, ruleId, basisKey])
+}
+
+model NotificationSetting {
+  id               Int     @id @default(1)
+  morningDigest    Boolean @default(true)
+  interviewAlerts  Boolean @default(true)
+  followUpCalendar Boolean @default(true)
+}
+
+model PipelineSetting {
+  id             Int     @id @default(1)
+  jobName        String  @default("Job search")
+  fractionalName String  @default("Freelance & consulting")
+  secondEnabled  Boolean @default(true)
+}
+
+model AppSetting {
+  id           Int     @id @default(1)
+  crmName      String  @default("")
+  ownerName    String  @default("")
+  ownerSiteUrl String?
+}
+
+model AiSetting {
+  id           Int   @id @default(1)
+  monthlyLimit Float @default(10)
+}
+
+model AiRun {
+  id        String   @id @default(cuid())
+  kind      String
+  items     Int
+  costUsd   Float
+  note      String?
+  createdAt DateTime @default(now())
+}
+
+model MergeLog {
+  id        String    @id @default(cuid())
+  keepId    String
+  dropId    String
+  keepName  String
+  dropName  String
+  snapshot  String
+  undoneAt  DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model DuplicateDismissal {
+  id        String   @id @default(cuid())
+  leftId    String
+  rightId   String
+  createdAt DateTime @default(now())
+
+  @@unique([leftId, rightId])
+}
+
+model LeadFeedback {
+  id         String   @id @default(cuid())
+  recordId   String
+  record     Record   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  pipeline   String
+  verdict    String
+  reasons    String   @default("[]")
+  note       String?
+  source     String
+  snapshot   String
+  agentGuess String?
+  createdAt  DateTime @default(now())
+
+  @@index([recordId, createdAt])
+  @@index([pipeline, createdAt])
+}
+
+model LeadPreference {
+  id                 Int      @id @default(1)
+  roleTitles         String   @default("[\"Senior\",\"Staff\",\"Principal\",\"Lead\",\"Group PM\",\"Head of Product\",\"Director of Product\"]")
+  remoteOnly         Boolean  @default(true)
+  places             String   @default("[\"Montreal\",\"Quebec\"]")
+  skipTerms          String   @default("[\"product marketing\",\"product designer\",\"project manager\",\"product owner\",\"agency\",\"crypto\"]")
+  autoDisqualify     Boolean  @default(false)
+  employeesMin       Int?
+  employeesMax       Int?
+  excludedIndustries String   @default("[]")
+  minimumComp        Int?
+  hireProvince       String   @default("Quebec")
+  provinceRule       Boolean  @default(true)
+  updatedAt          DateTime @updatedAt
+}
+
+model LeadRuleDismissal {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  createdAt DateTime @default(now())
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+}
+
+model McpClient {
+  id           String   @id @default(cuid())
+  clientId     String   @unique
+  name         String
+  redirectUris String
+  createdAt    DateTime @default(now())
+}
+
+model McpAuthCode {
+  id            String    @id @default(cuid())
+  codeHash      String    @unique
+  clientId      String
+  clientName    String
+  redirectUri   String
+  codeChallenge String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+model McpConnection {
+  id         String    @id @default(cuid())
+  name       String
+  tokenHash  String    @unique
+  access     String    @default("read")
+  toolAccess String    @default("{}")
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  clientId   String?
+  createdAt  DateTime  @default(now())
+}
+
+model McpActivity {
+  id             String    @id @default(cuid())
+  connectionId   String?
+  connectionName String
+  tool           String
+  summary        String
+  recordId       String?
+  undo           String
+  undoneAt       DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([createdAt])
+}

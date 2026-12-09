@@ -1,0 +1,24 @@
+{
+  "crons": [
+    {
+      "path": "/crm/api/cron/digest",
+      "schedule": "30 13 * * *"
+    },
+    {
+      "path": "/crm/api/cron/calendar",
+      "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/crm/api/cron/gmail",
+      "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/crm/api/cron/roles",
+      "schedule": "0 13 * * 1"
+    },
+    {
+      "path": "/crm/api/cron/backup",
+      "schedule": "0 14 * * 0"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "Record" ADD COLUMN "drafts" TEXT NOT NULL DEFAULT '{}';

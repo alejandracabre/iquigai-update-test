@@ -1,0 +1,20 @@
+ALTER TABLE "Record" ADD COLUMN "openRoles" TEXT,
+ADD COLUMN "openRolesUrl" TEXT,
+ADD COLUMN "remotePolicy" TEXT,
+ADD COLUMN "fieldMeta" TEXT NOT NULL DEFAULT '{}';
+
+CREATE TABLE "AiSetting" (
+    "id" INTEGER NOT NULL DEFAULT 1,
+    "monthlyLimit" DOUBLE PRECISION NOT NULL DEFAULT 10,
+    CONSTRAINT "AiSetting_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE "AiRun" (
+    "id" TEXT NOT NULL,
+    "kind" TEXT NOT NULL,
+    "items" INTEGER NOT NULL,
+    "costUsd" DOUBLE PRECISION NOT NULL,
+    "note" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "AiRun_pkey" PRIMARY KEY ("id")
+);

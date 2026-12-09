@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+/* Default "light sand" palette. */
+:root {
+  --bg: #f8f3eb;
+  --bg-card: #fdfbf7;
+  --border: #e4dacb;
+  --divider: #d6caba;
+  --text: #2a2420;
+  --text-muted: #5a5048;
+  --accent: #2c5882;
+  --accent-hover: #234870;
+  --accent-warm: #b0552f;
+  --accent-warm-dark: #8a3f20;
+  --accent-warm-bg: #f2ddd0;
+  --on-accent: #ffffff;
+  --bg-dark: #2a2420;
+  --on-dark: #f3ece1;
+  --on-dark-muted: #cfc4b4;
+  --radius: 0.5rem;
+  --status-ghosted: #8a7a68;
+  --status-parked: #cfc4b4;
+  --source-cold: var(--accent);
+  --source-recruiter: var(--text-muted);
+  --source-referral: var(--accent-warm-dark);
+  --source-outreach: var(--accent-hover);
+  --journey-trunk: color-mix(in srgb, var(--accent) 35%, transparent);
+  --journey-stage: var(--accent-hover);
+  --chart-grid: var(--border);
+  --chart-axis: var(--text-muted);
+}
+
+/* Dark mode keeps the named dark tokens and repoints the page colors. */
+html.dark {
+  --bg: var(--bg-dark);
+  --bg-card: color-mix(in srgb, var(--on-dark) 6%, var(--bg-dark));
+  --border: color-mix(in srgb, var(--on-dark) 20%, transparent);
+  --divider: color-mix(in srgb, var(--on-dark) 20%, transparent);
+  --text: var(--on-dark);
+  --text-muted: var(--on-dark-muted);
+  --chart-grid: var(--border);
+  --chart-axis: var(--text-muted);
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-inter), sans-serif;
+  --color-page: var(--bg);
+  --color-card: var(--bg-card);
+  --color-line: var(--border);
+  --color-divider: var(--divider);
+  --color-ink: var(--text);
+  --color-ink-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-warm: var(--accent-warm);
+  --color-accent-warm-dark: var(--accent-warm-dark);
+  --color-accent-warm-bg: var(--accent-warm-bg);
+  --color-on-accent: var(--on-accent);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-border: var(--border);
+  --radius-lg: var(--radius);
+  --shadow-paper: 0 1px 3px color-mix(in srgb, #2a2420 12%, transparent), 0 8px 24px color-mix(in srgb, #2a2420 8%, transparent);
+}
+
+html {
+  background: var(--bg);
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-inter), sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Status colors. Terracotta is for rejected data, never for a button. */
+.tone-lead {
+  background: var(--divider);
+  color: var(--text-muted);
+}
+.tone-applied {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.tone-progress {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tone-offer {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+.tone-declined {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--text);
+}
+.tone-rejected {
+  background: var(--accent-warm);
+  color: var(--on-accent);
+}
+.tone-ghosted {
+  background: var(--status-ghosted);
+  color: var(--on-accent);
+}
+.tone-parked {
+  background: var(--status-parked);
+  color: #2a2420;
+}
+
+.elf-frame { opacity: 0; }
+.elf-a { animation: elf-a 2.4s steps(1, end) infinite; }
+.elf-b { animation: elf-b 2.4s steps(1, end) infinite; }
+.elf-c { animation: elf-c 2.4s steps(1, end) infinite; }
+.elf-wave { transform-box: fill-box; transform-origin: 20% 70%; animation: elf-wave 0.5s ease-in-out 2; }
+.elf-line { transition: opacity 200ms ease; }
+@keyframes elf-a { 0%, 30% { opacity: 1; } 33%, 100% { opacity: 0; } }
+@keyframes elf-b { 0%, 30% { opacity: 0; } 33%, 63% { opacity: 1; } 66%, 100% { opacity: 0; } }
+@keyframes elf-c { 0%, 63% { opacity: 0; } 66%, 100% { opacity: 1; } }
+@keyframes elf-wave { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(28deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .elf-a { animation: none; opacity: 1; }
+  .elf-b, .elf-c, .elf-wave { animation: none; }
+  .elf-b, .elf-c { opacity: 0; }
+  .elf-line { transition: none; }
+}

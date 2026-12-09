@@ -1,0 +1,161 @@
+# Update Iquigai CRM to a release of alejandracabre/iquigai.
+#
+# Runs only when you click "Run workflow" in your repo's Actions tab. It never
+# runs on a schedule. It downloads the release, replaces this repo's files with
+# it (files removed upstream are removed here too), commits, and pushes to your
+# default branch. Vercel then deploys the new version and runs the database
+# migrations. Your data, password and Vercel variables are not in the repo, so
+# they are not touched.
+#
+# It works for forks and for copies made with the Deploy button: it copies the
+# release's files, it does not merge git histories.
+#
+# Files in .github/workflows are left as they are, because GitHub does not let
+# a workflow change workflow files. The summary says when they differ.
+name: Update Iquigai CRM
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to install, for example v0.3.0-beta. Leave empty for the latest release."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-iquigai
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM: alejandracabre/iquigai
+      GH_TOKEN: ${{ github.token }}
+      REQUESTED: ${{ inputs.version }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Stop in the Iquigai source repo
+        if: github.repository == 'alejandracabre/iquigai'
+        run: |
+          echo "::error::This workflow updates a copy of Iquigai CRM. It does nothing in alejandracabre/iquigai itself."
+          exit 1
+
+      - name: Check out your repo
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: Pick the version
+        id: pick
+        run: |
+          set -euo pipefail
+          if [ -n "${REQUESTED// /}" ]; then
+            TAG="${REQUESTED// /}"
+            case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
+          else
+            # The newest published release, betas included.
+            TAG=$(gh api "repos/$UPSTREAM/releases?per_page=20" --jq '[.[] | select(.draft | not)] | first | .tag_name // empty')
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::error::No release found in $UPSTREAM."
+            exit 1
+          fi
+          if ! gh api "repos/$UPSTREAM/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            echo "::error::Version $TAG does not exist. See https://github.com/$UPSTREAM/releases for the list."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Installing $TAG from $UPSTREAM"
+
+      - name: Download the release
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          curl -fsSL "https://codeload.github.com/$UPSTREAM/tar.gz/refs/tags/$TAG" -o "$RUNNER_TEMP/release.tgz"
+          tar -xzf "$RUNNER_TEMP/release.tgz" -C "$RUNNER_TEMP/release" --strip-components=1
+          test -f "$RUNNER_TEMP/release/package.json" || { echo "::error::The download for $TAG does not look like Iquigai CRM."; exit 1; }
+
+      - name: Replace the files
+        id: replace
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/release"
+          # Remove every tracked file except workflow files, then copy the release in.
+          git ls-files -z | { grep -zv '^\.github/workflows/' || true; } | xargs -0 -r rm -f
+          rsync -a --exclude='.git' --exclude='.github/workflows/' "$SRC"/ ./
+          find . -path ./.git -prune -o -type d -empty -print | xargs -r rmdir 2>/dev/null || true
+          git add -A
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Workflow files GitHub will not let this workflow change.
+          DIFF=$(diff -rq "$SRC/.github/workflows" .github/workflows 2>/dev/null | sed "s#$SRC/##" || true)
+          {
+            echo "workflows<<EOF"
+            echo "$DIFF"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push
+        if: steps.replace.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          set -uo pipefail
+          # Commit as the repo owner, so Vercel links the deploy to you.
+          git config user.name "$OWNER"
+          git config user.email "${OWNER_ID}+${OWNER}@users.noreply.github.com"
+          git commit -q -m "Update Iquigai CRM to $TAG"
+          if ! OUT=$(git push origin "HEAD:$DEFAULT_BRANCH" 2>&1); then
+            echo "$OUT"
+            if echo "$OUT" | grep -qiE "403|denied|not allowed|read-only|write access"; then
+              echo "::error title=This workflow cannot push to your repo::Turn on write access: in your repo on GitHub, open Settings > Actions > General > Workflow permissions, choose Read and write permissions, click Save, then run Update Iquigai CRM again."
+            elif echo "$OUT" | grep -qiE "protected branch|GH006|rule"; then
+              echo "::error title=Your default branch is protected::A branch rule blocks the push to $DEFAULT_BRANCH. Allow GitHub Actions to push, or update with Sync fork or the git steps in docs/update.md."
+            else
+              echo "::error title=Push failed::See the log above. Nothing changed in your repo."
+            fi
+            exit 1
+          fi
+
+      - name: Summary
+        if: always() && steps.pick.outputs.tag != ''
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+          CHANGED: ${{ steps.replace.outputs.changed }}
+          WORKFLOWS: ${{ steps.replace.outputs.workflows }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          {
+            if [ "$OUTCOME" != "success" ]; then
+              echo "### Update to $TAG did not finish"
+              echo "Nothing was pushed. The error above says what to change."
+            elif [ "$CHANGED" = "true" ]; then
+              echo "### Updated to $TAG"
+              echo "Vercel is deploying it now. Open your Vercel project to watch the deploy, then check the release notes: https://github.com/$UPSTREAM/releases/tag/$TAG"
+            else
+              echo "### Already on $TAG"
+              echo "Your files already match this release. Nothing to do."
+            fi
+            if [ -n "$WORKFLOWS" ]; then
+              echo
+              echo "Workflow files differ from $TAG and were left as they are (GitHub does not let a workflow change them):"
+              echo '```'
+              echo "$WORKFLOWS"
+              echo '```'
+              echo "To update them, copy them from https://github.com/$UPSTREAM/tree/$TAG/.github/workflows in the GitHub editor."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

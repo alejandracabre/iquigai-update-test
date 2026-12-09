@@ -1,0 +1,14 @@
+ALTER TABLE "Record" ADD COLUMN "jobText" TEXT;
+ALTER TABLE "Record" ADD COLUMN "matchReasons" TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE "Record" ADD COLUMN "matchMissing" TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE "Record" ADD COLUMN "matchOverride" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Record" ADD COLUMN "matchCvAt" TIMESTAMP(3);
+ALTER TABLE "Record" ADD COLUMN "matchJdKey" TEXT;
+
+CREATE TABLE "MasterCv" (
+    "id" INTEGER NOT NULL,
+    "text" TEXT NOT NULL DEFAULT '',
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "MasterCv_pkey" PRIMARY KEY ("id")
+);
